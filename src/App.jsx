@@ -389,17 +389,18 @@ export default function App() {
     if (isNativeApp) syncPurchasesUser(user?.id ?? null);
   }, [user?.id]);
 
-  // iPhone app: Apple's Pro prices, for contractors who can upgrade.
-  const canBuyApplePro = isNativeApp && !!user && !!myContractor && !isPro;
+  // iPhone app: Apple's Pro prices, shown to everyone who isn't Pro yet,
+  // including people who haven't signed up.
+  const showApplePrices = isNativeApp && !isPro;
   useEffect(() => {
-    if (!canBuyApplePro) return;
+    if (!showApplePrices) return;
     let stale = false;
     setAppleOffer(null);
-    loadAppleProOffer(user.id)
+    loadAppleProOffer(user?.id ?? null)
       .then(offer => { if (!stale) setAppleOffer(offer.monthly || offer.yearly ? offer : "error"); })
       .catch(err => { console.error("Apple prices load failed:", err); if (!stale) setAppleOffer("error"); });
     return () => { stale = true; };
-  }, [canBuyApplePro, user?.id]);
+  }, [showApplePrices, user?.id]);
 
   const messagesEndRef = useRef(null);
   const modalRef = useRef(null);
