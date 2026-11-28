@@ -5,6 +5,7 @@ import { ServiceFilter, ServicePicker, ServiceSelect, serviceFilterMatches } fro
 import { AdminSection, byStatus } from "./AdminSection";
 import { isNativeApp } from "./platform";
 import { enableNativePush, nativePushPermission, onNativePushTap, removeNativePushToken } from "./nativePush";
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL, buyApplePro, loadAppleProOffer, restoreApplePurchases, syncPurchasesUser } from "./nativePurchases";
 import AdminServices from "./AdminServices";
 import { CredentialList, CredentialReviewPanel, DocLink, VerifiedCredentialBadges, VerifiedCredentialsSummary, VERIFIED_PRO_MEANING } from "./credentials";
 import {
@@ -353,6 +354,11 @@ export default function App() {
   const [myJobs, setMyJobs] = useState([]);
   const [billingBusy, setBillingBusy] = useState(false);
   const [planCancelsAt, setPlanCancelsAt] = useState(null);
+  // Where a Pro plan is paid: "stripe" (website), "apple" (iPhone app) or null (none / given by an admin).
+  const [billingSource, setBillingSource] = useState(null);
+  // iPhone app only: Apple's Pro prices ({ monthly, yearly }), "error", or null while loading.
+  const [appleOffer, setAppleOffer] = useState(null);
+  const [appleBusy, setAppleBusy] = useState(false);
 
   // Roles are now derived from state, not from a metadata flag. Anyone
   // signed in can post jobs (customer surface); anyone with a `contractors`
@@ -362,16 +368,38 @@ export default function App() {
   const isCustomer   = isSignedIn;
   const isPro        = myContractor?.plan === "pro";
 
-  // A cancelled Pro plan stays active until its paid period ends; show when.
+  // A cancelled Pro plan stays active until its paid period ends; show when,
+  // and whether it's managed through the website (Stripe) or Apple.
   useEffect(() => {
-    if (!isPro) { setPlanCancelsAt(null); return; }
+    if (!isPro) { setPlanCancelsAt(null); setBillingSource(null); return; }
     let stale = false;
-    supabase.rpc("my_plan_cancels_at").then(({ data, error }) => {
-      if (error) console.error("plan cancel date load failed:", error);
-      if (!stale) setPlanCancelsAt(data ?? null);
+    supabase.rpc("my_billing").then(({ data, error }) => {
+      if (error) console.error("billing load failed:", error);
+      if (stale) return;
+      const row = Array.isArray(data) ? data[0] : data;
+      setPlanCancelsAt(row?.cancels_at ?? null);
+      setBillingSource(row?.source ?? null);
     });
     return () => { stale = true; };
   }, [isPro, user?.id]);
+
+  // iPhone app: keep RevenueCat signed in as the same WeeSubby user, so an Apple
+  // purchase is credited to the right account.
+  useEffect(() => {
+    if (isNativeApp) syncPurchasesUser(user?.id ?? null);
+  }, [user?.id]);
+
+  // iPhone app: Apple's Pro prices, for contractors who can upgrade.
+  const canBuyApplePro = isNativeApp && !!user && !!myContractor && !isPro;
+  useEffect(() => {
+    if (!canBuyApplePro) return;
+    let stale = false;
+    setAppleOffer(null);
+    loadAppleProOffer(user.id)
+      .then(offer => { if (!stale) setAppleOffer(offer.monthly || offer.yearly ? offer : "error"); })
+      .catch(err => { console.error("Apple prices load failed:", err); if (!stale) setAppleOffer("error"); });
+    return () => { stale = true; };
+  }, [canBuyApplePro, user?.id]);
 
   const messagesEndRef = useRef(null);
   const modalRef = useRef(null);
@@ -669,6 +697,12 @@ export default function App() {
     if (result === "cancel") { notify("Checkout cancelled. You're still on the Free plan."); return; }
     if (result !== "success") return;
 
+    return waitForPro();
+  }, [user?.id]);
+
+  // After a payment the webhook switches the plan to Pro a moment later, so
+  // check a few times. Returns a function that stops checking.
+  function waitForPro() {
     notify("Payment received. Activating Pro...");
     let tries = 0;
     let stopped = false;
@@ -680,13 +714,13 @@ export default function App() {
         clearInterval(timer);
         setMyContractor((await withContractorDetails([data]))[0]);
         notify("You're on Pro! You can now accept jobs.");
-      } else if (tries >= 10) {
+      } else if (tries >= 15) {
         clearInterval(timer);
-        notify("Payment received. Pro will show up shortly; refresh in a minute.");
+        notify("Payment received. Pro will show up shortly; check again in a minute.");
       }
     }, 2000);
     return () => { stopped = true; clearInterval(timer); };
-  }, [user?.id]);
+  }
 
   async function callBillingFunction(name, body) {
     setBillingBusy(true);
@@ -699,6 +733,34 @@ export default function App() {
       return;
     }
     window.location.href = data.url;
+  }
+
+  // iPhone app: buy Pro through Apple. which: "monthly" or "yearly".
+  async function buyAppleProPlan(which) {
+    const pkg = appleOffer?.[which]?.pkg;
+    if (!pkg || appleBusy) return;
+    setAppleBusy(true);
+    try {
+      const result = await buyApplePro(user.id, pkg);
+      if (result === "purchased") waitForPro();
+    } catch (err) {
+      notify(err.message);
+    } finally {
+      setAppleBusy(false);
+    }
+  }
+
+  async function restoreApplePro() {
+    if (appleBusy) return;
+    setAppleBusy(true);
+    try {
+      if (await restoreApplePurchases(user.id)) waitForPro();
+      else notify("No active WeeSubby Pro subscription was found for this Apple ID.");
+    } catch (err) {
+      notify(err?.message || "Couldn't restore purchases. Please try again.");
+    } finally {
+      setAppleBusy(false);
+    }
   }
 
   // interval: "month" ($49/month) or "year" ($399/year).
@@ -2925,7 +2987,7 @@ function avatarInitials(name) {
               <div className="card" style={{ padding: 16, marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderColor: "#db6b33" }}>
                 <div>
                   <div style={{ fontWeight: 700, marginBottom: 2 }}>You're on the Free plan</div>
-                  <div style={{ fontSize: "0.9375rem", color: "#475569" }}>Go Pro (${PRO_PRICE}/month or ${PRO_PRICE_YEARLY}/year) to accept jobs and get the customer's contact details.</div>
+                  <div style={{ fontSize: "0.9375rem", color: "#475569" }}>Go Pro{isNativeApp ? "" : ` ($${PRO_PRICE}/month or $${PRO_PRICE_YEARLY}/year)`} to accept jobs and get the customer's contact details.</div>
                 </div>
                 <button className="btn btn-gold btn-sm" onClick={() => setTab("pricing")}>See Pro</button>
               </div>
@@ -3023,8 +3085,13 @@ function avatarInitials(name) {
                   features: ["Business profile in Find a Pro", "Browse open jobs", "Message customers"],
                 },
                 {
-                  key: "pro", name: "WeeSubby Pro", price: `$${PRO_PRICE}`, sub: "/month", highlight: true,
-                  alt: `or $${PRO_PRICE_YEARLY}/year (save $${PRO_YEARLY_SAVINGS})`,
+                  key: "pro", name: "WeeSubby Pro", highlight: true,
+                  ...(isNativeApp
+                    ? {
+                        price: appleOffer?.monthly?.price ?? "Pro", sub: appleOffer?.monthly ? "/month" : "",
+                        alt: appleOffer?.yearly ? `or ${appleOffer.yearly.price}/year` : null,
+                      }
+                    : { price: `$${PRO_PRICE}`, sub: "/month", alt: `or $${PRO_PRICE_YEARLY}/year (save $${PRO_YEARLY_SAVINGS})` }),
                   features: ["Everything in Free", "Accept jobs", "Customer contact details", "Cancel anytime"],
                 },
               ].map(p => {
@@ -3050,23 +3117,66 @@ function avatarInitials(name) {
                         {planCancelsAt && (
                           <div role="status" style={{ background: "#fdf1e9", border: "1px solid #f3c9ad", borderRadius: 10, padding: "10px 12px", fontSize: "0.9375rem", color: "#7a3410", lineHeight: 1.45 }}>
                             <strong>Cancels on {new Date(planCancelsAt).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}.</strong>{" "}
-                            You keep Pro until then. Changed your mind? Renew it in Manage billing.
+                            You keep Pro until then. Changed your mind? {billingSource === "apple"
+                              ? "Turn renewal back on in your iPhone's Settings → Apple ID → Subscriptions."
+                              : "Renew it in Manage billing."}
                           </div>
                         )}
                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                           <span className="badge">✓ Your plan</span>
-                          {/* Apple doesn't allow outside payment flows in the iPhone app. */}
-                          {!isNativeApp && (
+                          {billingSource === "apple" ? (
+                            <a className="btn btn-outline btn-sm" href={APPLE_MANAGE_SUBSCRIPTIONS_URL} target="_blank" rel="noopener">
+                              Manage subscription
+                            </a>
+                          ) : billingSource === "stripe" && !isNativeApp ? (
+                            // Apple doesn't allow outside payment flows in the iPhone app.
                             <button className="btn btn-outline btn-sm" onClick={() => callBillingFunction("create-portal")} disabled={billingBusy}>
                               {billingBusy ? "Opening..." : "Manage billing"}
                             </button>
-                          )}
+                          ) : null}
                         </div>
+                        {billingSource === "apple" && !isNativeApp && (
+                          <div style={{ fontSize: "0.875rem", color: "#64748b" }}>You subscribed in the iPhone app, so billing is handled by Apple.</div>
+                        )}
+                        {billingSource === "stripe" && isNativeApp && (
+                          <div style={{ fontSize: "0.875rem", color: "#64748b" }}>You subscribed on weesubby.com. Manage billing there.</div>
+                        )}
                       </div>
                     ) : current ? (
                       <span className="badge" style={{ alignSelf: "flex-start" }}>✓ Your plan</span>
-                    ) : p.key === "pro" && user && isNativeApp ? (
-                      <div style={{ fontSize: "0.9375rem", color: "#64748b" }}>Pro can't be purchased in the iPhone app.</div>
+                    ) : p.key === "pro" && user && isNativeApp && myContractor ? (
+                      <div style={{ display: "grid", gap: 8 }}>
+                        {appleOffer === null ? (
+                          <div style={{ fontSize: "0.9375rem", color: "#64748b" }}>Loading prices...</div>
+                        ) : appleOffer === "error" ? (
+                          <div style={{ fontSize: "0.9375rem", color: "#64748b" }}>Pro isn't available to buy right now. Please try again later.</div>
+                        ) : (
+                          <>
+                            {appleOffer.monthly && (
+                              <button className="btn btn-gold" onClick={() => buyAppleProPlan("monthly")} disabled={appleBusy} style={{ opacity: appleBusy ? 0.6 : 1 }}>
+                                {appleBusy ? "Please wait..." : `Go Pro Monthly: ${appleOffer.monthly.price}/month`}
+                              </button>
+                            )}
+                            {appleOffer.yearly && (
+                              <button className="btn btn-outline" onClick={() => buyAppleProPlan("yearly")} disabled={appleBusy} style={{ opacity: appleBusy ? 0.6 : 1 }}>
+                                {`Go Pro Yearly: ${appleOffer.yearly.price}/year`}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        <button className="btn btn-outline btn-sm" onClick={restoreApplePro} disabled={appleBusy} style={{ justifySelf: "start" }}>
+                          Restore Purchases
+                        </button>
+                        {/* Apple requires this auto-renewal disclosure next to the purchase buttons. */}
+                        <p style={{ fontSize: "0.8125rem", color: "#64748b", lineHeight: 1.5, margin: 0 }}>
+                          WeeSubby Pro is an auto-renewing subscription (1 month or 1 year). Payment is charged to your Apple ID
+                          when you confirm. It renews automatically at the same price unless you turn off auto-renew at least
+                          24 hours before the end of the current period; your account is charged for renewal within 24 hours
+                          before then. Manage or cancel any time in your iPhone's Settings → Apple ID → Subscriptions.{" "}
+                          <a href="/terms" target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Terms of Use</a> ·{" "}
+                          <a href="/privacy" target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Privacy Policy</a>
+                        </p>
+                      </div>
                     ) : p.key === "pro" && user && !myContractor ? (
                       <button className="btn btn-gold" onClick={() => startCheckout()}>
                         Set Up Profile to Go Pro

@@ -1,0 +1,95 @@
+// WeeSubby Pro bought inside the iPhone app, through Apple (StoreKit) via RevenueCat.
+// Only used when isNativeApp is true. The plugin is loaded on demand so the
+// website bundle doesn't include it.
+//
+// The contractor's Supabase user id is their RevenueCat app user id, so the
+// revenuecat-webhook function knows whose plan to switch to Pro.
+
+// RevenueCat's public Apple SDK key. Public by design (it ships inside the app);
+// it can only read prices and start purchases, never change anything server-side.
+const REVENUECAT_APPLE_KEY = "appl_hDbJOUCdyybuvGqUECUTSpbvnby";
+
+// Where Apple lets people cancel or change App Store subscriptions.
+export const APPLE_MANAGE_SUBSCRIPTIONS_URL = "https://apps.apple.com/account/subscriptions";
+
+let configuredFor = null; // the user id RevenueCat is logged in as
+let ready = null;         // promise of the wrapped plugin
+
+async function plugin() {
+  ready ||= (async () => {
+    const [{ Capacitor }, { Purchases }] = await Promise.all([
+      import("@capacitor/core"),
+      import("@revenuecat/purchases-capacitor"),
+    ]);
+    if (!Capacitor.isPluginAvailable("Purchases")) {
+      throw new Error("In-app purchases aren't available in this version of the app. Update WeeSubby from the App Store.");
+    }
+    // Wrapped on purpose: the plugin is a Proxy that answers "then" (see nativePush.js).
+    return { P: Purchases };
+  })().catch(err => { ready = null; throw err; });
+  return ready;
+}
+
+// Signs RevenueCat in as this WeeSubby user (configuring it the first time).
+async function signedIn(userId) {
+  const { P } = await plugin();
+  if (configuredFor === userId) return P;
+  const { isConfigured } = await P.isConfigured();
+  if (!isConfigured) {
+    await P.configure({ apiKey: REVENUECAT_APPLE_KEY, appUserID: userId });
+  } else {
+    await P.logIn({ appUserID: userId });
+  }
+  configuredFor = userId;
+  return P;
+}
+
+// Called when the WeeSubby user changes, so purchases are never credited to the
+// wrong account. userId null = signed out.
+export async function syncPurchasesUser(userId) {
+  try {
+    if (userId) { await signedIn(userId); return; }
+    if (!configuredFor) return;
+    const { P } = await plugin();
+    configuredFor = null;
+    await P.logOut();
+  } catch (err) {
+    console.error("RevenueCat sign-in sync failed:", err);
+  }
+}
+
+// Apple's prices for this person's country, e.g.
+// { monthly: { pkg, price: "$49.99" }, yearly: { pkg, price: "$399.99" } }.
+// Either can be null if it isn't set up in App Store Connect / RevenueCat yet.
+export async function loadAppleProOffer(userId) {
+  const P = await signedIn(userId);
+  const { current } = await P.getOfferings();
+  if (!current) return { monthly: null, yearly: null };
+  const all = current.availablePackages || [];
+  const monthly = current.monthly || all.find(p => p.packageType === "MONTHLY") || null;
+  const yearly = current.annual || all.find(p => p.packageType === "ANNUAL") || null;
+  const wrap = pkg => (pkg ? { pkg, price: pkg.product.priceString } : null);
+  return { monthly: wrap(monthly), yearly: wrap(yearly) };
+}
+
+const cancelled = err => err?.userCancelled === true || String(err?.code) === "1" || /cancel/i.test(err?.message || "");
+
+// Shows Apple's purchase sheet. Returns "purchased" or "cancelled"; throws on errors.
+export async function buyApplePro(userId, pkg) {
+  const P = await signedIn(userId);
+  try {
+    await P.purchasePackage({ aPackage: pkg });
+    return "purchased";
+  } catch (err) {
+    if (cancelled(err)) return "cancelled";
+    throw new Error(err?.message || "Apple couldn't complete the purchase. Please try again.");
+  }
+}
+
+// "Restore Purchases": re-links an App Store subscription already bought with this
+// Apple ID. Returns true if an active subscription was found.
+export async function restoreApplePurchases(userId) {
+  const P = await signedIn(userId);
+  const { customerInfo } = await P.restorePurchases();
+  return Object.keys(customerInfo?.entitlements?.active || {}).length > 0;
+}
