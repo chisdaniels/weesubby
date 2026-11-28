@@ -32,7 +32,7 @@ async function syncSubscription(sub: Stripe.Subscription) {
   const cancelAtUnix: number | null = raw.cancel_at ?? (raw.cancel_at_period_end ? periodEnd : null);
   const cancelAt = isPro && cancelAtUnix ? new Date(cancelAtUnix * 1000).toISOString() : null;
 
-  await admin.from("contractor_billing").upsert({
+  const { error: upsertError } = await admin.from("contractor_billing").upsert({
     user_id: userId,
     stripe_customer_id: customerId,
     stripe_subscription_id: sub.id,
@@ -40,19 +40,11 @@ async function syncSubscription(sub: Stripe.Subscription) {
     cancel_at: cancelAt,
     updated_at: new Date().toISOString(),
   });
+  if (upsertError) throw upsertError;
 
-  const { data: contractor } = await admin
-    .from("contractors")
-    .select("plan")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!contractor) return;
-
-  const update: Record<string, unknown> = { plan: isPro ? "pro" : "free" };
-  if (isPro && contractor.plan !== "pro") update.plan_started_at = new Date().toISOString();
-  if (!isPro) update.plan_started_at = null;
-
-  const { error } = await admin.from("contractors").update(update).eq("user_id", userId);
+  // Pro while the Stripe or the Apple (iPhone app) subscription is live, so one
+  // ending can't switch off the other (migration 041).
+  const { error } = await admin.rpc("refresh_contractor_plan", { p_user: userId });
   if (error) throw error;
 }
 

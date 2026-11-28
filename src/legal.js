@@ -6,7 +6,7 @@
 // advice: have it reviewed before relying on it, and update LEGAL_UPDATED
 // whenever the text changes.
 
-export const LEGAL_UPDATED = "November 16, 2026";
+export const LEGAL_UPDATED = "November 28, 2026";
 
 export const PRIVACY = {
   path: "/privacy",
@@ -20,7 +20,7 @@ export const PRIVACY = {
       "Job posts: the title, service, location, budget, and description of jobs you post, plus the contact name, email, and phone number you add to a job.",
       "Contractor profiles: business name, services, location, rates, website, bio, and the license, insurance, and bond details and documents you upload for verification.",
       "Messages, reviews, and support requests you send through WeeSubby.",
-      "Payment details for WeeSubby Pro. Card numbers are entered on Stripe's secure pages and go straight to Stripe. We never see or store your full card number.",
+      "Payment details for WeeSubby Pro. Card numbers are entered on Stripe's secure pages and go straight to Stripe. We never see or store your full card number. If you subscribe in the iPhone app, Apple handles the payment and we receive only the status of your subscription (which plan, and when it renews or ends), never your payment details.",
     ]],
     ["Information collected automatically", [
       "Basic technical data our hosting and database providers log when you use the site, such as IP address, browser type, and the pages or features you request. We use it to keep the service running, secure, and free of abuse.",
@@ -43,11 +43,11 @@ export const PRIVACY = {
       "Messages are visible only to the people in the conversation and to our admin team when needed for support or safety.",
     ]],
     ["Who we share information with", [
-      "We share information only with service providers that help us run WeeSubby, and only for that purpose: Supabase (accounts, database, and file storage), Vercel (website hosting), Stripe (payments and billing), Resend (email delivery), Google Fonts (website fonts), and your browser's push notification service if you enable notifications.",
+      "We share information only with service providers that help us run WeeSubby, and only for that purpose: Supabase (accounts, database, and file storage), Vercel (website hosting), Stripe (payments and billing on the website), Apple and RevenueCat (subscriptions bought in the iPhone app; RevenueCat receives your WeeSubby account ID and your subscription status, not your name or email), Resend (email delivery), Google Fonts (website fonts), and your browser's push notification service if you enable notifications.",
       "We may also disclose information if required by law, to protect the rights and safety of our users or the public, or as part of a sale or merger of the business, in which case this policy will continue to apply.",
     ]],
     ["How long we keep information", [
-      "We keep your information while your account is open. When you delete your account, we delete or anonymize your personal information, except where we need to keep records for legal, tax, accounting, or dispute purposes. Stripe keeps payment records as the law requires.",
+      "We keep your information while your account is open. When you delete your account, we delete or anonymize your personal information, except where we need to keep records for legal, tax, accounting, or dispute purposes. Stripe and Apple keep payment records as the law requires.",
       "Deleting your account removes your login, your contractor profile and its reviews, your uploaded documents, your messages, notifications, and support requests, and the contact details on jobs you posted. Your open jobs come off the board. Any WeeSubby Pro subscription is cancelled. Reviews you wrote about contractors stay on their profiles, shown as \"Former WeeSubby user\" instead of your name.",
     ]],
     ["Your choices", [
@@ -98,10 +98,11 @@ export const TERMS = {
       "Use customer contact details only to discuss and carry out the job you accepted.",
     ]],
     ["WeeSubby Pro subscriptions", [
-      "WeeSubby Pro costs the price shown on our Pricing page (currently $49 per month, or $399 per year, plus any applicable taxes) and is billed in advance through Stripe.",
-      "Your subscription renews automatically at the end of each billing period (monthly or yearly, whichever you chose) until you cancel. You authorize us, through Stripe, to charge your payment method on each renewal.",
-      "You can cancel any time from Manage billing on the Pricing page. Cancellation takes effect at the end of the current billing period, and you keep Pro until then.",
-      "Payments are non-refundable except where the law requires otherwise, or where we decide to issue a refund.",
+      "On the website, WeeSubby Pro costs the price shown on our Pricing page (currently $49 per month, or $399 per year, plus any applicable taxes) and is billed in advance through Stripe. In the iPhone app, it costs the price Apple shows before you confirm, and is billed in advance to your Apple ID.",
+      "Your subscription renews automatically at the end of each billing period (monthly or yearly, whichever you chose) until you cancel. You authorize us, through Stripe, or Apple, if you subscribed in the iPhone app, to charge your payment method on each renewal.",
+      "Website subscriptions: cancel any time from Manage billing on the Pricing page. iPhone app subscriptions: turn off auto-renew at least 24 hours before the end of the current period in your iPhone's Settings → Apple ID → Subscriptions; your Apple ID is charged for renewal within the 24 hours before the period ends. Either way, cancellation takes effect at the end of the current billing period, and you keep Pro until then.",
+      "Payments are non-refundable except where the law requires otherwise, or where we decide to issue a refund. Refunds for iPhone app subscriptions are handled by Apple under its own policies; request one at reportaproblem.apple.com.",
+      "If you use the iPhone app, these Terms are between you and WeeSubby, not Apple. Apple is not responsible for the app or its content, has no obligation to provide maintenance or support for it, and is not responsible for any claims about it. Apple and its subsidiaries are third-party beneficiaries of these Terms and may enforce them against you. Your use of the app must also follow the App Store's Usage Rules.",
       "If a payment fails, we may pause Pro features until it is resolved. We may change the price with at least 30 days' notice, and the new price applies from your next billing period after that notice.",
     ]],
     ["Acceptable use", [
