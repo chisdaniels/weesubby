@@ -59,11 +59,11 @@ const CSS = `
 body{margin:0;background:#f5f3ee;color:#1f2430;font:400 1.0625rem/1.6 'DM Sans',system-ui,sans-serif}
 a{color:#b04a17}
 .wrap{max-width:900px;margin:0 auto;padding:0 20px}
-header{background:#fff;border-bottom:1px solid #e2e8f0}
+header{background:#0f1f3d;border-bottom:1px solid #e2e8f0}
 header .wrap{display:flex;align-items:center;justify-content:space-between;min-height:60px;gap:12px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
 .logo{display:flex;align-items:center;text-decoration:none}
-.logo img{display:block;height:52px;width:auto}
-@media (max-width:480px){.logo img{height:44px}}
+.logo img{display:block;height:56px;width:auto}
+@media (max-width:480px){.logo img{height:46px}}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 20px;border-radius:10px;font-weight:700;text-decoration:none;border:2px solid transparent}
 .btn-primary{background:#b04a17;color:#fff}
 .btn-outline{background:#fff;border-color:#ddd7cb;color:#1f2430}
