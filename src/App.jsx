@@ -508,7 +508,7 @@ export default function App() {
       await reg.showNotification("Notifications are working", {
         body: "You'll get alerts like this for new messages, even when the app is closed.",
         tag: "test",
-        icon: "/favicon.svg",
+        icon: "/icon-192.png",
         data: { url: "/messages" },
       });
     } catch (err) {
@@ -2167,7 +2167,10 @@ function avatarInitials(name) {
         .messages-layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; height: 500px; }
         .chat-sidebar-btn { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 12px; border-radius: 16px; background: #ffffff; border: 1px solid #e2e8f0; width: 100%; text-align: left; font-family: inherit; transition: border-color 0.15s; }
         .chat-sidebar-btn:focus-visible { outline: 2px solid #db6b33; outline-offset: 2px; }
+        .header-band { background: #0f1f3d; margin: 0 -20px; padding: 0 20px; }
+        .site-logo { display: block; flex-shrink: 0; height: 56px; width: auto; }
         @media (max-width: 640px) {
+          .site-logo { height: 46px; }
           .btn-sm { padding: 6px 10px; }
           .toolbar-pair { flex: 1 1 100%; }
           .messages-layout { grid-template-columns: 1fr; height: auto; }
@@ -2190,12 +2193,11 @@ function avatarInitials(name) {
       )}
 
       <header style={{ background: "rgba(255,255,255,0.94)", borderBottom: "1px solid #e2e8f0", padding: "0 20px", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+        {/* Navy band behind the logo row so the logo's white lettering shows. */}
+        <div className="header-band">
         <div style={{ maxWidth: 900, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 60, gap: 12, flexWrap: "wrap", padding: "8px 0", position: "relative" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0, minWidth: 0 }}>
-            <img src="/favicon.svg" alt="" width="36" height="36" style={{ display: "block", flexShrink: 0 }} />
-            <span style={{ fontSize: "1.625rem", fontFamily: "'Inter', 'DM Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1, whiteSpace: "nowrap" }}>
-              <span style={{ color: "#db6b33" }}>Wee</span><span style={{ color: "#1f2430" }}>Subby</span>
-            </span>
+            <img className="site-logo" src="/logo-header.png" alt="WeeSubby" width="104" height="52" />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", position: "relative" }}>
             {user ? (
@@ -2348,6 +2350,7 @@ function avatarInitials(name) {
               </>
             )}
           </div>
+        </div>
         </div>
 
         <nav aria-label="Main navigation" style={{ maxWidth: 900, margin: "0 auto", display: "flex", gap: 8, padding: "10px 0 14px", flexWrap: "wrap" }}>

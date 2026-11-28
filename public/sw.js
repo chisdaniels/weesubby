@@ -46,7 +46,7 @@ self.addEventListener("push", (event) => {
       body: data.body || "You have a new message.",
       tag: data.tag || "message",
       renotify: true,
-      icon: "/favicon.svg",
+      icon: "/icon-192.png",
       data: { url: data.url || "/messages" },
     });
     await setBadgeCount((await readBadgeCount()) + 1);
