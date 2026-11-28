@@ -39,7 +39,8 @@ await sharp({ create: { width: 1200, height: 630, channels: 3, background: "#000
 
 // ---------- iPhone app ----------
 // App Store icon: 1024x1024 and opaque (Apple rejects icons with transparency).
-await sharp(APPLE).resize(1024, 1024).removeAlpha().png().toFile(`${XC}/AppIcon.appiconset/AppIcon-512@2x.png`);
+// Uses the navy App Store artwork, which matches the navy header and launch screen.
+await sharp(`${B}/WeeSubby_Navy_Apple_1024.png`).resize(1024, 1024).removeAlpha().png().toFile(`${XC}/AppIcon.appiconset/AppIcon-512@2x.png`);
 // Launch screen: the logo centred on navy, like the website header. Capacitor ships three copies.
 const splashLogo = await sharp(wordmark).resize({ width: 1200 }).png().toBuffer();
 const splash = await sharp({ create: { width: 2732, height: 2732, channels: 3, background: NAVY } })
