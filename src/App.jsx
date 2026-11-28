@@ -3196,7 +3196,7 @@ function avatarInitials(name) {
                         className={p.highlight ? "btn btn-gold" : "btn btn-outline"}
                         onClick={() => { setAuthIntent(p.key === "customer" ? "customer" : "pro"); setAuthMode("signup"); setAuthError(null); setAuthModal(true); }}
                       >
-                        {p.key === "customer" ? "Join Free" : "Join as a Pro"}
+                        {p.key === "pro" ? "Join as a Pro" : "Join Free"}
                       </button>
                     ) : null}
                   </div>
