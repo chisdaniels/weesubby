@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "ios": "npm run build && cap sync ios && cap open ios",
     "ios:sync": "npm run build && cap sync ios",
-    "ios:assets": "node scripts/render-ios-assets.mjs"
+    "ios:assets": "node scripts/render-brand.mjs",
+    "brand": "node scripts/render-brand.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.6.0",

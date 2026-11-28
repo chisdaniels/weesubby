@@ -6,7 +6,7 @@ weesubby.com, so accounts, jobs and messages are shared.
 
 - Xcode project: `ios/App/App.xcodeproj`
 - App settings: `capacitor.config.json` (app ID `com.weesubby.app`, name "WeeSubby")
-- Icon and launch screen: rendered from `public/` by `npm run ios:assets`
+- Icon and launch screen: rendered from the logo files in `brand/` by `npm run brand`
 
 ## What's different inside the app
 

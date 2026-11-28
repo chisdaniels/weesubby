@@ -61,8 +61,9 @@ a{color:#b04a17}
 .wrap{max-width:900px;margin:0 auto;padding:0 20px}
 header{background:#fff;border-bottom:1px solid #e2e8f0}
 header .wrap{display:flex;align-items:center;justify-content:space-between;min-height:60px;gap:12px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
-.logo{display:flex;align-items:center;gap:10px;text-decoration:none;font:800 1.625rem/1 'Inter','DM Sans',sans-serif;letter-spacing:-.03em;color:#1f2430}
-.logo .wm span{color:#db6b33}
+.logo{display:flex;align-items:center;text-decoration:none}
+.logo img{display:block;height:52px;width:auto}
+@media (max-width:480px){.logo img{height:44px}}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 20px;border-radius:10px;font-weight:700;text-decoration:none;border:2px solid transparent}
 .btn-primary{background:#b04a17;color:#fff}
 .btn-outline{background:#fff;border-color:#ddd7cb;color:#1f2430}
@@ -104,7 +105,8 @@ function page({ path, title, description, body, ld }) {
 <meta name="description" content="${esc(description)}" />
 <link rel="canonical" href="${url}" />
 <meta name="theme-color" content="#ffffff" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <meta property="og:type" content="website" />
@@ -112,13 +114,13 @@ function page({ path, title, description, body, ld }) {
 <meta property="og:title" content="${esc(title)}" />
 <meta property="og:description" content="${esc(description)}" />
 <meta property="og:url" content="${url}" />
-<meta property="og:image" content="${SITE_URL}/og-image.png?v=4" />
+<meta property="og:image" content="${SITE_URL}/og-image.png?v=5" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${esc(title)}" />
 <meta name="twitter:description" content="${esc(description)}" />
-<meta name="twitter:image" content="${SITE_URL}/og-image.png?v=4" />
+<meta name="twitter:image" content="${SITE_URL}/og-image.png?v=5" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -127,7 +129,7 @@ ${ld.map(jsonLd).join("\n")}
 </head>
 <body>
 <header><div class="wrap">
-  <a class="logo" href="/"><img src="/favicon.svg" alt="" width="36" height="36" /><span class="wm"><span>Wee</span>Subby</span></a>
+  <a class="logo" href="/"><img src="/logo-header.png" alt="WeeSubby" width="104" height="52" /></a>
   <a class="btn btn-outline" href="/post">Post a Job</a>
 </div></header>
 <main class="wrap">
