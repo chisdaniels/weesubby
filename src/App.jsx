@@ -337,6 +337,8 @@ export default function App() {
   const [adminUserSearch, setAdminUserSearch] = useState("");
   const [adminUserRole, setAdminUserRole] = useState("");
   const [adminUserOpen, setAdminUserOpen] = useState(null); // user id whose full account is shown
+  // Admin page view: the main admin list, or Services & Categories / Admin Team (opened from My Account).
+  const [adminView, setAdminView] = useState("main");
   const [myContractor, setMyContractor] = useState(null);
   const [profileModal, setProfileModal] = useState(false);
   const [profileForm, setProfileForm] = useState({
@@ -2455,6 +2457,24 @@ function avatarInitials(name) {
                       >
                         Sign Out
                       </button>
+                      {isAdmin && (
+                        <>
+                          <button
+                            className="user-menu-item"
+                            role="menuitem"
+                            onClick={() => { setAdminView("services"); setTab("admin"); setUserMenuOpen(false); }}
+                          >
+                            🛠 Services &amp; Categories
+                          </button>
+                          <button
+                            className="user-menu-item"
+                            role="menuitem"
+                            onClick={() => { setAdminView("team"); setTab("admin"); setUserMenuOpen(false); }}
+                          >
+                            🛡 Admin Team
+                          </button>
+                        </>
+                      )}
                       <button
                         className="user-menu-item"
                         role="menuitem"
@@ -2593,7 +2613,7 @@ function avatarInitials(name) {
           {isAdmin && (
             <button
               className={`toolbar-btn ${tab === "admin" ? "active" : ""}`}
-              onClick={() => setTab("admin")}
+              onClick={() => { setAdminView("main"); setTab("admin"); }}
               aria-current={tab === "admin" ? "page" : undefined}
             >
               Admin
@@ -3524,10 +3544,76 @@ function avatarInitials(name) {
         )}
 
         {/* ADMIN TAB */}
-        {tab === "admin" && isAdmin && (
+        {tab === "admin" && isAdmin && adminView !== "main" && (
+          <section aria-labelledby="admin-sub-heading">
+            <button className="btn btn-outline btn-sm" onClick={() => setAdminView("main")} style={{ marginBottom: 12 }}>← Back to Admin</button>
+            <h1 id="admin-sub-heading" style={{ fontSize: "1.875rem", fontFamily: "'Inter', 'DM Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.01em", color: "#1f2430", marginBottom: 16 }}>
+              {adminView === "services" ? "SERVICES & CATEGORIES" : "ADMIN TEAM"}
+            </h1>
+            {adminView === "services" && (
+            <AdminSection
+              id="services"
+              title="Services & Categories"
+              summary={`${catalog.list.filter(s => s.is_active).length} active · ${catalog.list.filter(s => !s.is_active).length} inactive`}
+              counts={{ active: catalog.list.filter(s => s.is_active).length, inactive: catalog.list.filter(s => !s.is_active).length }}
+              hint="Inactive services are hidden from new profiles and jobs."
+              defaultOpen
+            >
+            {filter => (
+            <AdminServices
+              statusFilter={filter}
+              catalog={catalog}
+              rules={catalogRaw.rules}
+              contractors={contractors}
+              jobs={jobs}
+              adminList={adminList}
+              user={user}
+              notify={notify}
+              reload={loadCatalog}
+            />
+            )}
+            </AdminSection>
+            )}
+            {adminView === "team" && (
+            <AdminSection id="team" title="Admin Team" defaultOpen summary={`${adminList.length} admin${adminList.length === 1 ? "" : "s"}${adminInvites.length ? ` · ${adminInvites.length} invited` : ""}`}>
+            {() => (<>
+            <form onSubmit={adminInvite} className="card" style={{ padding: 14, marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <input
+                type="email"
+                required
+                placeholder="Invite someone by email"
+                value={adminInviteInput}
+                onChange={e => setAdminInviteInput(e.target.value)}
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <button type="submit" className="btn btn-gold" disabled={adminBusy}>Send Invite</button>
+            </form>
+            <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
+              {adminList.map(a => (
+                <div key={a.user_id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem" }}>
+                  <span>🛡 {a.email}</span>
+                  {a.user_id !== user.id && (
+                    <button className="btn btn-outline btn-sm" onClick={() => adminRemoveAdmin(a)}>Remove</button>
+                  )}
+                </div>
+              ))}
+              {adminInvites.map(i => (
+                <div key={i.email} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem", color: "#475569" }}>
+                  <span>⏳ {i.email} (pending — becomes admin on next sign-in)</span>
+                  <button className="btn btn-outline btn-sm" onClick={() => adminRevokeInvite(i.email)}>Revoke</button>
+                </div>
+              ))}
+            </div>
+            </>)}
+            </AdminSection>
+            )}
+          </section>
+        )}
+
+        {tab === "admin" && isAdmin && adminView === "main" && (
           <section aria-labelledby="admin-heading">
             <h1 id="admin-heading" style={{ fontSize: "1.875rem", fontFamily: "'Inter', 'DM Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.01em", color: "#1f2430", marginBottom: 4 }}>ADMIN</h1>
-            <p style={{ color: "#334155", marginBottom: 20, fontSize: "1rem" }}>Verify contractor documents and manage the admin team.</p>
+            <p style={{ color: "#334155", marginBottom: 20, fontSize: "1rem" }}>Verify contractors and manage users, jobs and support.</p>
 
             <AdminSection id="pending" title="Pending Verification" summary={`${contractors.filter(c => hasCredentialsOnFile(c) && !c.verified && !c.denied_at).length} waiting`} defaultOpen>
             {() => contractors.filter(c => hasCredentialsOnFile(c) && !c.verified && !c.denied_at).length === 0 ? (
@@ -3965,59 +4051,6 @@ function avatarInitials(name) {
             )}
             </AdminSection>
 
-            <AdminSection
-              id="services"
-              title="Services & Categories"
-              summary={`${catalog.list.filter(s => s.is_active).length} active · ${catalog.list.filter(s => !s.is_active).length} inactive`}
-              counts={{ active: catalog.list.filter(s => s.is_active).length, inactive: catalog.list.filter(s => !s.is_active).length }}
-              hint="Inactive services are hidden from new profiles and jobs."
-            >
-            {filter => (
-            <AdminServices
-              statusFilter={filter}
-              catalog={catalog}
-              rules={catalogRaw.rules}
-              contractors={contractors}
-              jobs={jobs}
-              adminList={adminList}
-              user={user}
-              notify={notify}
-              reload={loadCatalog}
-            />
-            )}
-            </AdminSection>
-
-            <AdminSection id="team" title="Admin Team" summary={`${adminList.length} admin${adminList.length === 1 ? "" : "s"}${adminInvites.length ? ` · ${adminInvites.length} invited` : ""}`}>
-            {() => (<>
-            <form onSubmit={adminInvite} className="card" style={{ padding: 14, marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
-              <input
-                type="email"
-                required
-                placeholder="Invite someone by email"
-                value={adminInviteInput}
-                onChange={e => setAdminInviteInput(e.target.value)}
-                style={{ flex: 1, minWidth: 220 }}
-              />
-              <button type="submit" className="btn btn-gold" disabled={adminBusy}>Send Invite</button>
-            </form>
-            <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
-              {adminList.map(a => (
-                <div key={a.user_id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem" }}>
-                  <span>🛡 {a.email}</span>
-                  {a.user_id !== user.id && (
-                    <button className="btn btn-outline btn-sm" onClick={() => adminRemoveAdmin(a)}>Remove</button>
-                  )}
-                </div>
-              ))}
-              {adminInvites.map(i => (
-                <div key={i.email} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem", color: "#475569" }}>
-                  <span>⏳ {i.email} (pending — becomes admin on next sign-in)</span>
-                  <button className="btn btn-outline btn-sm" onClick={() => adminRevokeInvite(i.email)}>Revoke</button>
-                </div>
-              ))}
-            </div>
-            </>)}
-            </AdminSection>
           </section>
         )}
 
