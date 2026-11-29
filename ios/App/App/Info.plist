@@ -8,6 +8,12 @@
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
         <string>WeeSubby</string>
+	<!-- Required by iOS before the upload buttons (license, insurance, bond) can offer the
+	     camera or photo library; without them the app is closed the moment either is opened. -->
+	<key>NSCameraUsageDescription</key>
+	<string>WeeSubby uses the camera so you can photograph your license, insurance, or bond documents to upload them to your profile.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>WeeSubby uses your photo library so you can choose pictures of your license, insurance, or bond documents to upload to your profile.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
