@@ -142,8 +142,12 @@ function latestMessage(text: string, html: string): string {
     if (/^_{5,}\s*$/.test(line) && /^From:/i.test(next)) break;                                  // Outlook web
     if (/^From:\s.+/i.test(line) && /^(Sent|Date):/i.test(next)) break;
     if (/^>/.test(line)) continue;                                                                // quoted lines
+    if (/^--\s*$/.test(line)) break;                                                              // standard signature divider
     out.push(line);
   }
+  // Phone / mail-app signatures at the end ("Sent from my iPhone", "Get Outlook for iOS", ...).
+  const SIGNATURE = /^(sent from (my |the )?.{0,40}|sent via .{0,40}|get outlook for (ios|android)|download outlook for (ios|android)|sent with .{0,30})$/i;
+  while (out.length && (out[out.length - 1].trim() === "" || SIGNATURE.test(out[out.length - 1].trim()))) out.pop();
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
