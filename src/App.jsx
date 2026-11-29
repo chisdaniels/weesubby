@@ -1062,6 +1062,21 @@ export default function App() {
     setTab("messages");
   }
 
+  // Admin only: remove a review (e.g. false or abusive). The database recalculates
+  // the contractor's rating and review count afterwards.
+  async function adminDeleteReview(review) {
+    if (!isAdmin) return;
+    if (!confirm(`Delete this ${review.stars}-star review by ${review.author}?\n\n"${review.text}"\n\nIt will be removed from the contractor's profile and their rating recalculated. This can't be undone.`)) return;
+    const { error } = await supabase.from("reviews").delete().eq("id", review.id);
+    if (error) { notify("Couldn't delete review: " + error.message); return; }
+    setReviews(prev => ({
+      ...prev,
+      [review.contractor_id]: (prev[review.contractor_id] || []).filter(r => r.id !== review.id),
+    }));
+    await loadContractors();
+    notify("Review deleted.");
+  }
+
   async function postJob() {
     if (!jobForm.title || !jobForm.location || !jobForm.homeowner_name || !jobForm.homeowner_email) return;
     if (!jobForm.trades.length) { notify("Pick at least one service you need."); return; }
@@ -4047,6 +4062,11 @@ function avatarInitials(name) {
                         </span>
                       </div>
                       <p style={{ color: "#475569", fontSize: "0.9375rem", lineHeight: 1.5 }}>{r.text}</p>
+                      {isAdmin && (
+                        <button className="btn btn-outline btn-sm" style={{ marginTop: 8, color: "#b91c1c" }} onClick={() => adminDeleteReview(r)}>
+                          Delete review (admin)
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
