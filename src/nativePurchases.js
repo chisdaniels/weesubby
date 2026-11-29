@@ -78,13 +78,24 @@ export async function syncPurchasesUser(userId) {
 // Either can be null if it isn't set up in App Store Connect / RevenueCat yet.
 export async function loadAppleProOffer(userId) {
   const P = await signedIn(userId);
-  const { current } = await P.getOfferings();
-  if (!current) return { monthly: null, yearly: null };
+  const { current, all: offerings } = await P.getOfferings();
+  if (!current) {
+    const names = Object.keys(offerings || {});
+    return { monthly: null, yearly: null, reason: names.length ? `No current offering (found: ${names.join(", ")}).` : "RevenueCat returned no offerings: the App Store products couldn't be loaded." };
+  }
   const all = current.availablePackages || [];
   const monthly = current.monthly || all.find(p => p.packageType === "MONTHLY") || null;
   const yearly = current.annual || all.find(p => p.packageType === "ANNUAL") || null;
   const wrap = pkg => (pkg ? { pkg, price: pkg.product.priceString } : null);
-  return { monthly: wrap(monthly), yearly: wrap(yearly) };
+  const reason = monthly || yearly ? null : `Offering "${current.identifier}" has no App Store packages (${all.length} found).`;
+  return { monthly: wrap(monthly), yearly: wrap(yearly), reason };
+}
+
+// A short, readable reason from a RevenueCat / StoreKit error, for troubleshooting.
+export function purchasesErrorText(err) {
+  const parts = [err?.readableErrorCode || err?.code, err?.message, err?.underlyingErrorMessage]
+    .filter(Boolean).map(String);
+  return [...new Set(parts)].join(" · ") || String(err);
 }
 
 const cancelled = err => err?.userCancelled === true || String(err?.code) === "1" || /cancel/i.test(err?.message || "");
