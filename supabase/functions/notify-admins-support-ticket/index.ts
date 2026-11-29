@@ -69,7 +69,10 @@ async function emailAdmins(admin: ReturnType<typeof createClient>, ticket: any) 
   const recipients = [...new Set([SUPPORT_EMAIL, ...(admins || []).map((a: any) => String(a.email || "").toLowerCase())].filter(Boolean))];
   const apiKey = Deno.env.get("RESEND_API_KEY");
   const from   = weesubbyFrom(Deno.env.get("MAIL_FROM"));
-  const appUrl = Deno.env.get("APP_URL") || "";
+  const appUrl = (Deno.env.get("APP_URL") || "").replace(/\/$/, "");
+  // Admins answer inside WeeSubby (Admin → Users → Support), so the reply goes
+  // out from WeeSubby's address and is saved with the ticket.
+  const adminUrl = appUrl ? `${appUrl}/admin` : "";
   if (!recipients.length || !apiKey || !from) {
     console.error("support email skipped", { recipients: recipients.length, apiKey: !!apiKey, from: !!from });
     return false;
@@ -93,8 +96,9 @@ async function emailAdmins(admin: ReturnType<typeof createClient>, ticket: any) 
       <div style="color:#64748b;font-size:12px;font-weight:700;letter-spacing:1px;margin-bottom:6px;">MESSAGE</div>
       <div style="color:#0f172a;font-size:14px;white-space:pre-wrap;">${escape(ticket.body)}</div>
     </div>
-    ${appUrl ? `<p><a href="${appUrl}" style="display:inline-block;background:#f59e0b;color:#0f172a;padding:12px 24px;text-decoration:none;border-radius:10px;font-weight:700;">Open Admin →</a></p>` : ""}
-    <p style="color:#94a3b8;font-size:12px;margin-top:24px;">Reply directly to <a href="mailto:${escape(ticket.email)}">${escape(ticket.email)}</a> to answer the user.</p>
+    <p style="color:#0f172a;font-size:14px;margin:0 0 12px;"><strong>Answer this in WeeSubby:</strong> Admin → Users → Support. Your reply is sent from WeeSubby's address and saved with the ticket.</p>
+    ${adminUrl ? `<p><a href="${adminUrl}" style="display:inline-block;background:#f59e0b;color:#0f172a;padding:12px 24px;text-decoration:none;border-radius:10px;font-weight:700;">Answer in WeeSubby →</a></p>` : ""}
+    <p style="color:#94a3b8;font-size:12px;margin-top:24px;">Please don't reply to this email from your own address. Replying here goes to the WeeSubby support inbox, not to the person who asked.</p>
   </div>
 </body></html>`.trim();
 
@@ -105,13 +109,18 @@ async function emailAdmins(admin: ReturnType<typeof createClient>, ticket: any) 
     "",
     ticket.body,
     "",
-    appUrl ? `Admin console: ${appUrl}` : "",
+    "Answer this in WeeSubby: Admin → Users → Support. Your reply is sent from WeeSubby's address and saved with the ticket.",
+    adminUrl ? `Open: ${adminUrl}` : "",
+    "",
+    "Please don't reply to this email from your own address. Replying here goes to the WeeSubby support inbox, not to the person who asked.",
   ].filter(Boolean).join("\n");
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: recipients, subject, html, text, reply_to: ticket.email }),
+    // reply_to is the support inbox, not the person who asked, so hitting Reply
+    // in a personal mailbox doesn't answer them from a personal address.
+    body: JSON.stringify({ from, to: recipients, subject, html, text, reply_to: SUPPORT_EMAIL }),
   });
   if (!res.ok) console.error("support email failed:", res.status, await res.text());
   return res.ok;

@@ -333,6 +333,10 @@ export default function App() {
   const [iosInstallModal, setIosInstallModal] = useState(false);
   const [jobReleases, setJobReleases] = useState([]);
   const [supportTickets, setSupportTickets] = useState([]);
+  const [supportReplies, setSupportReplies] = useState([]);   // admin replies to tickets (migration 044)
+  const [adminSupportOpen, setAdminSupportOpen] = useState(false); // Admin → Users → Support inbox
+  const [ticketDrafts, setTicketDrafts] = useState({});        // ticket id → reply being written
+  const [ticketBusy, setTicketBusy] = useState(null);          // ticket id being replied to
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminUserSearch, setAdminUserSearch] = useState("");
   const [adminShowAllUsers, setAdminShowAllUsers] = useState(false);
@@ -599,14 +603,15 @@ export default function App() {
   }, [user, authState]);
 
   useEffect(() => {
-    if (!isAdmin) { setAdminList([]); setAdminInvites([]); setJobReleases([]); setSupportTickets([]); setAdminUsers([]); return; }
+    if (!isAdmin) { setAdminList([]); setAdminInvites([]); setJobReleases([]); setSupportTickets([]); setSupportReplies([]); setAdminUsers([]); return; }
     (async () => {
-      const [aRes, iRes, rRes, tRes, uRes] = await Promise.all([
+      const [aRes, iRes, rRes, tRes, uRes, repRes] = await Promise.all([
         supabase.from("admins").select("*").order("created_at"),
         supabase.from("admin_invites").select("*").order("created_at"),
         supabase.from("job_releases").select("*").order("created_at", { ascending: false }),
         supabase.from("support_tickets").select("*").order("created_at", { ascending: false }),
         supabase.rpc("admin_list_users"),
+        supabase.from("support_ticket_replies").select("*").order("created_at"),
       ]);
       if (aRes.error) console.error("admins list failed:", aRes.error);
       if (iRes.error) console.error("admin invites list failed:", iRes.error);
@@ -617,6 +622,8 @@ export default function App() {
       setAdminInvites(iRes.data || []);
       setJobReleases(rRes.data || []);
       setSupportTickets(tRes.data || []);
+      if (repRes.error) console.error("support replies load failed:", repRes.error);
+      setSupportReplies(repRes.data || []);
       setAdminUsers(uRes.data || []);
     })();
   }, [isAdmin]);
@@ -1350,6 +1357,75 @@ export default function App() {
     }
   }
 
+  // Admin → Users → Support: reply inside WeeSubby. The reply-support-ticket
+  // Edge Function emails it to the person and marks the ticket answered, which
+  // moves it out of the Support inbox and under their email.
+  async function adminReplyTicket(ticket) {
+    const body = (ticketDrafts[ticket.id] || "").trim();
+    if (!body) { notify("Write a reply first."); return; }
+    setTicketBusy(ticket.id);
+    const { data, error } = await supabase.functions.invoke("reply-support-ticket", { body: { ticketId: ticket.id, body } });
+    setTicketBusy(null);
+    if (error || !data?.reply) {
+      let msg = "The reply couldn't be sent. Please try again.";
+      try { msg = (await error?.context?.json())?.error ?? msg; } catch { /* keep default */ }
+      notify(msg);
+      return;
+    }
+    setSupportReplies(prev => [...prev, data.reply]);
+    setSupportTickets(prev => prev.map(t => t.id === ticket.id ? { ...t, replied_at: data.replied_at } : t));
+    setTicketDrafts(prev => { const next = { ...prev }; delete next[ticket.id]; return next; });
+    notify(`Reply emailed to ${ticket.email}.`);
+  }
+
+  // One support ticket: the request, the replies so far, a reply box, and close/reopen.
+  function renderTicketCard(t, { showEmail = false } = {}) {
+    const replies = supportReplies.filter(r => r.ticket_id === t.id);
+    const box = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", fontSize: "0.875rem" };
+    return (
+      <div key={t.id} style={box}>
+        <div style={{ fontWeight: 600, color: "#0f172a" }}>
+          {t.subject}{" "}
+          {t.status !== "open"
+            ? <span className="badge avail" style={{ marginLeft: 4 }}>closed</span>
+            : t.replied_at
+              ? <span className="badge" style={{ marginLeft: 4 }}>answered</span>
+              : <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>NEW</span>}
+        </div>
+        {showEmail && <div style={{ color: "#0f172a", overflowWrap: "anywhere" }}>From: <strong>{t.email}</strong>{t.user_id ? "" : " (no account)"}</div>}
+        <div style={{ color: "#475569", whiteSpace: "pre-wrap", marginTop: 2 }}>{t.body}</div>
+        <div style={{ color: "#64748b" }}>{new Date(t.created_at).toLocaleString()}</div>
+        {replies.map(r => (
+          <div key={r.id} style={{ marginTop: 8, padding: "6px 10px", borderLeft: "3px solid #db6b33", background: "#fdf1e9", borderRadius: 6 }}>
+            <div style={{ fontSize: "0.8125rem", color: "#7a3410", fontWeight: 600 }}>
+              Reply from {r.admin_email || "WeeSubby"} · {new Date(r.created_at).toLocaleString()}
+            </div>
+            <div style={{ color: "#0f172a", whiteSpace: "pre-wrap" }}>{r.body}</div>
+          </div>
+        ))}
+        <label htmlFor={`ticket-reply-${t.id}`} className="sr-only">Reply to {t.email}</label>
+        <textarea
+          id={`ticket-reply-${t.id}`}
+          rows={3}
+          placeholder={`Write a reply to ${t.email}…`}
+          value={ticketDrafts[t.id] || ""}
+          onChange={e => setTicketDrafts(prev => ({ ...prev, [t.id]: e.target.value }))}
+          style={{ marginTop: 8, width: "100%" }}
+        />
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+          <button className="btn btn-gold btn-sm" onClick={() => adminReplyTicket(t)} disabled={ticketBusy === t.id}>
+            {ticketBusy === t.id ? "Sending…" : "Send reply"}
+          </button>
+          {t.status === "open" ? (
+            <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "closed", resolved_at: new Date().toISOString(), resolved_by: user.id })}>Mark closed</button>
+          ) : (
+            <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "open", resolved_at: null, resolved_by: null })}>Reopen</button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   async function adminUpdateTicket(ticket, patch) {
     const { error } = await supabase.from("support_tickets").update(patch).eq("id", ticket.id);
     if (error) { notify("Update failed: " + error.message); return; }
@@ -1945,30 +2021,7 @@ function avatarInitials(name) {
         )}
 
         {heading(`SUPPORT TICKETS (${tickets.length})`)}
-        {tickets.length ? (
-          <div style={{ display: "grid", gap: 6 }}>
-            {tickets.map(t => (
-              <div key={t.id} style={box}>
-                <div style={{ fontWeight: 600, color: "#0f172a" }}>
-                  {t.subject}{" "}
-                  {t.status === "open"
-                    ? <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>OPEN</span>
-                    : <span className="badge avail" style={{ marginLeft: 4 }}>closed</span>}
-                </div>
-                <div style={{ color: "#475569", whiteSpace: "pre-wrap" }}>{t.body}</div>
-                <div style={{ color: "#64748b" }}>{new Date(t.created_at).toLocaleString()}</div>
-                <div style={row}>
-                  <a href={`mailto:${t.email}?subject=Re: ${encodeURIComponent(t.subject)}`} className="btn btn-gold btn-sm" style={{ textDecoration: "none" }}>Reply by email</a>
-                  {t.status === "open" ? (
-                    <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "closed", resolved_at: new Date().toISOString(), resolved_by: user.id })}>Mark closed</button>
-                  ) : (
-                    <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "open", resolved_at: null, resolved_by: null })}>Reopen</button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : none("No support tickets.")}
+        {tickets.length ? <div style={{ display: "grid", gap: 6 }}>{tickets.map(t => renderTicketCard(t))}</div> : none("No support tickets.")}
 
         {!u.guest && (
           <>
@@ -3744,13 +3797,15 @@ function avatarInitials(name) {
             <AdminSection
               id="users"
               title="Users"
-              summary={`${adminUsers.length} total · ${adminUsers.filter(u => u.contractor_id).length} pros · ${adminUsers.filter(u => !u.contractor_id).length} customers · ${supportTickets.filter(t => t.status === "open").length} open ticket${supportTickets.filter(t => t.status === "open").length === 1 ? "" : "s"}`}
+              summary={`${adminUsers.length} total · ${adminUsers.filter(u => u.contractor_id).length} pros · ${adminUsers.filter(u => !u.contractor_id).length} customers · ${supportTickets.filter(t => t.status === "open" && !t.replied_at).length} new support`}
               defaultOpen
             >
             {() => {
-              // Everyone with an account, plus anyone who sent a support ticket without one.
+              // Everyone with an account, plus anyone without one whose ticket has been
+              // answered (until then their ticket waits in the Support inbox).
+              const newTickets = supportTickets.filter(t => t.status === "open" && !t.replied_at);
               const known = new Set(adminUsers.map(u => (u.email || "").toLowerCase()));
-              const guests = [...new Set(supportTickets.filter(t => !t.user_id).map(t => (t.email || "").toLowerCase()))]
+              const guests = [...new Set(supportTickets.filter(t => !t.user_id && t.replied_at).map(t => (t.email || "").toLowerCase()))]
                 .filter(e => e && !known.has(e))
                 .map(e => ({ id: `guest:${e}`, email: e, guest: true }));
               const people = [...adminUsers, ...guests].sort((x, y) => (x.email || "").localeCompare(y.email || ""));
@@ -3759,8 +3814,9 @@ function avatarInitials(name) {
                 ? people.filter(u => (u.email || "").toLowerCase().includes(q) || (u.name || "").toLowerCase().includes(q))
                 : people;
               const showList = q || adminShowAllUsers;
-              const openTickets = u => supportTickets.filter(t => t.status === "open" &&
-                ((!u.guest && t.user_id === u.id) || (t.email || "").toLowerCase() === (u.email || "").toLowerCase())).length;
+              const mine = (u, t) => (!u.guest && t.user_id === u.id) || (t.email || "").toLowerCase() === (u.email || "").toLowerCase();
+              const openTickets = u => supportTickets.filter(t => t.status === "open" && mine(u, t)).length;
+              const newSupport = u => supportTickets.filter(t => t.status === "open" && !t.replied_at && mine(u, t)).length;
               return (
                 <div>
                   <label htmlFor="admin-user-search" className="sr-only">Search by email or name</label>
@@ -3774,6 +3830,30 @@ function avatarInitials(name) {
                     style={{ width: "100%", marginBottom: 10 }}
                   />
                   {!q && (
+                    <>
+                    <button
+                      className={adminSupportOpen ? "btn btn-gold btn-sm" : "btn btn-outline btn-sm"}
+                      onClick={() => setAdminSupportOpen(v => !v)}
+                      aria-expanded={adminSupportOpen}
+                      style={{ width: "100%", justifyContent: "space-between", display: "flex", marginBottom: 10 }}
+                    >
+                      <span>
+                        Support
+                        {newTickets.length > 0 && <span className="badge" style={{ marginLeft: 8, background: "#ffedd5", color: "#9a3412" }}>{newTickets.length} new</span>}
+                      </span>
+                      <span>{adminSupportOpen ? "▴" : "▾"}</span>
+                    </button>
+                    {adminSupportOpen && (
+                      <div style={{ marginBottom: 12 }}>
+                        {newTickets.length === 0 ? (
+                          <div style={{ color: "#64748b", padding: "4px 2px 8px", fontSize: "0.9375rem" }}>No new support requests. Answered tickets are under each person's email.</div>
+                        ) : (
+                          <div style={{ display: "grid", gap: 8 }}>
+                            {newTickets.map(t => renderTicketCard(t, { showEmail: true }))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <button
                       className="btn btn-outline btn-sm"
                       onClick={() => { setAdminShowAllUsers(v => !v); setAdminUserOpen(null); }}
@@ -3783,6 +3863,7 @@ function avatarInitials(name) {
                       <span>All users ({people.length})</span>
                       <span>{adminShowAllUsers ? "▴" : "▾"}</span>
                     </button>
+                    </>
                   )}
                   {showList && (
                     matches.length === 0 ? (
@@ -3793,6 +3874,7 @@ function avatarInitials(name) {
                           const pro = !u.guest && u.contractor_id ? contractors.find(c => c.id === u.contractor_id) : null;
                           const open = adminUserOpen === u.id;
                           const ticketsOpen = openTickets(u);
+                          const ticketsNew = newSupport(u);
                           return (
                             <div key={u.id}>
                               <button
@@ -3811,7 +3893,9 @@ function avatarInitials(name) {
                                 {pro?.denied_at && <span className="badge unavail">Denied</span>}
                                 {pro?.deactivated_at && <span className="badge unavail">Off board</span>}
                                 {(u.is_admin || adminList.some(a => a.user_id === u.id)) && <span className="badge">🛡 Admin</span>}
-                                {ticketsOpen > 0 && <span className="badge" style={{ background: "#ffedd5", color: "#9a3412" }}>{ticketsOpen} open ticket{ticketsOpen === 1 ? "" : "s"}</span>}
+                                {ticketsNew > 0
+                                  ? <span className="badge" style={{ background: "#ffedd5", color: "#9a3412" }}>🔔 New support</span>
+                                  : ticketsOpen > 0 && <span className="badge">{ticketsOpen} open ticket{ticketsOpen === 1 ? "" : "s"}</span>}
                                 <span style={{ color: "#64748b", marginLeft: "auto" }}>{open ? "▴" : "▾"}</span>
                               </button>
                               {open && renderAdminAccount(u, pro)}
