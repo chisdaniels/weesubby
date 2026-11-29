@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { supabase } from "./lib/supabase";
 import { SITE_URL, DEFAULT_TITLE, DEFAULT_DESCRIPTION, ROUTE_META, TRADE_PAGES } from "./seo";
 import { ServiceFilter, ServicePicker, ServiceSelect, serviceFilterMatches } from "./ServicePicker";
-import { AdminSection, byStatus } from "./AdminSection";
+import { AdminSection } from "./AdminSection";
 import { isNativeApp } from "./platform";
 import { enableNativePush, nativePushPermission, onNativePushTap, removeNativePushToken } from "./nativePush";
 import { APPLE_MANAGE_SUBSCRIPTIONS_URL, buyApplePro, loadAppleProOffer, purchasesErrorText, restoreApplePurchases, syncPurchasesUser } from "./nativePurchases";
@@ -335,7 +335,7 @@ export default function App() {
   const [supportTickets, setSupportTickets] = useState([]);
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminUserSearch, setAdminUserSearch] = useState("");
-  const [adminUserRole, setAdminUserRole] = useState("");
+  const [adminShowAllUsers, setAdminShowAllUsers] = useState(false);
   const [adminUserOpen, setAdminUserOpen] = useState(null); // user id whose full account is shown
   // Admin page view: the main admin list, or Services & Categories / Admin Team (opened from My Account).
   const [adminView, setAdminView] = useState("main");
@@ -1808,49 +1808,80 @@ function avatarInitials(name) {
     setProfileModal(true);
   }
 
-  // Needs the private credentials row, so only meaningful for the pro
-  // themselves, admins, and a hiring customer.
-  // Admin dashboard "active" definitions.
-  function isActiveUser(u) {
-    // Only pro profiles can be deactivated; customers are always active.
-    const pro = u.contractor_id ? contractors.find(c => c.id === u.contractor_id) : null;
-    return !pro?.deactivated_at;
-  }
-  // Admin → Users → View account: everything tied to one login in one place.
+  // Admin → Users: everything tied to one email in one place, with the actions
+  // that used to live in the Verified, Denied, All Jobs, Support Tickets and
+  // Job Releases sections. `u` is a user row, or { guest: true, email } for
+  // someone who sent a support ticket without an account.
   function renderAdminAccount(u, pro) {
     const heading = text => (
       <div style={{ fontSize: "0.8125rem", fontWeight: 700, letterSpacing: 1, color: "#b04a17", margin: "14px 0 6px" }}>{text}</div>
     );
     const none = text => <div style={{ color: "#64748b", fontSize: "0.875rem" }}>{text}</div>;
     const box = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", fontSize: "0.875rem" };
+    const row = { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 };
+    const danger = { borderColor: "#f87171", color: "#b91c1c" };
     const when = d => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
     const jobStatus = j => j.deleted_at ? "Removed" : j.status === "completed" ? "Completed" : j.accepted_by ? "Accepted" : "Open";
     const email = (u.email || "").toLowerCase();
+    const isAdminRow = u.is_admin || adminList.some(a => a.user_id === u.id);
 
-    const posted = jobs.filter(j => j.posted_by === u.id);
-    const worked = jobs.filter(j => j.accepted_by === u.id);
-    const tickets = supportTickets.filter(t => t.user_id === u.id || (email && (t.email || "").toLowerCase() === email));
+    const posted = u.guest ? [] : jobs.filter(j => j.posted_by === u.id);
+    const worked = u.guest ? [] : jobs.filter(j => j.accepted_by === u.id);
+    const tickets = supportTickets.filter(t => (!u.guest && t.user_id === u.id) || (email && (t.email || "").toLowerCase() === email));
     const postedIds = new Set(posted.map(j => j.id));
-    const releases = jobReleases.filter(r => r.contractor_user_id === u.id || postedIds.has(r.job_id));
-    const jobRow = (j, extra) => (
-      <div key={j.id} style={box}>
+    const releases = u.guest ? [] : jobReleases.filter(r => r.contractor_user_id === u.id || postedIds.has(r.job_id));
+
+    const jobCard = (j, extra) => (
+      <div key={j.id} style={{ ...box, opacity: j.deleted_at ? 0.75 : 1 }}>
         <div style={{ fontWeight: 600, color: "#0f172a" }}>
-          {j.title} <span className="badge" style={{ marginLeft: 4 }}>{jobStatus(j)}</span>
+          {j.title} <span className={`badge ${j.deleted_at ? "unavail" : ""}`} style={{ marginLeft: 4 }}>{jobStatus(j)}</span>
         </div>
         <div style={{ color: "#475569" }}>
           {j.trade} · {j.location}{j.budget != null ? ` · $${Number(j.budget).toLocaleString()}` : ""} · posted {when(j.created_at)}
           {extra}
         </div>
+        {(j.homeowner_name || j.homeowner_email || j.homeowner_phone) && (
+          <div style={{ color: "#475569" }}>
+            Contact: {[j.homeowner_name, j.homeowner_email, j.homeowner_phone].filter(Boolean).join(" · ")}
+          </div>
+        )}
+        {j.completed_at && (
+          <div style={{ color: "#475569" }}>
+            Completed {when(j.completed_at)}{j.completion_rating ? ` · ${j.completion_rating}★` : ""}{j.completion_comment ? ` · "${j.completion_comment}"` : ""}
+          </div>
+        )}
+        <div style={row}>
+          {!j.deleted_at && !j.accepted_by && (
+            <button className="btn btn-outline btn-sm" onClick={() => openJobEdit(j)}>Edit job</button>
+          )}
+          {j.deleted_at ? (
+            <button className="btn btn-gold btn-sm" onClick={() => adminRestoreJob(j)}>Restore</button>
+          ) : (
+            <button className="btn btn-outline btn-sm" onClick={() => adminRemoveJob(j)} style={danger}>Remove from board</button>
+          )}
+        </div>
       </div>
     );
 
     return (
-      <div style={{ marginTop: 10, padding: 12, background: "#f1f5f9", borderRadius: 8 }}>
+      <div style={{ margin: "4px 0 10px", padding: 12, background: "#f1f5f9", borderRadius: 8 }}>
         {heading("ACCOUNT")}
         <div style={{ ...box, lineHeight: 1.6 }}>
-          <div><strong>Email:</strong> {u.email}{u.confirmed ? "" : " (not confirmed)"}</div>
-          <div><strong>Type:</strong> {pro ? "Pro (contractor)" : "Customer"}{u.is_admin ? " · Admin" : ""}</div>
-          <div><strong>Joined:</strong> {when(u.created_at)} · <strong>Last sign-in:</strong> {u.last_sign_in_at ? when(u.last_sign_in_at) : "never"}</div>
+          <div><strong>Email:</strong> {u.email}{u.guest ? " (no account: support tickets only)" : u.confirmed ? "" : " (not confirmed)"}</div>
+          {!u.guest && (
+            <>
+              <div><strong>Type:</strong> {pro ? "Pro (contractor)" : "Customer"}{isAdminRow ? " · Admin" : ""}</div>
+              <div><strong>Joined:</strong> {when(u.created_at)} · <strong>Last sign-in:</strong> {u.last_sign_in_at ? when(u.last_sign_in_at) : "never"}</div>
+              <div style={row}>
+                {!isAdminRow && (
+                  <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(u.id)}>Message</button>
+                )}
+                {pro && (
+                  <button className="btn btn-outline btn-sm" onClick={() => adminDeleteContractor(pro)} disabled={adminBusy} style={danger}>Delete profile</button>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         {pro && (
@@ -1859,32 +1890,57 @@ function avatarInitials(name) {
             <div style={{ ...box, lineHeight: 1.6 }}>
               <div><strong>Business:</strong> {pro.name}{pro.location ? ` · ${pro.location}` : ""}</div>
               <div><strong>Services:</strong> {contractorTrades(pro).join(", ") || "none"}</div>
+              {pro.hourly != null && <div><strong>Hourly:</strong> ${pro.hourly}/hr</div>}
+              {pro.website && <div><strong>Website:</strong> {pro.website.replace(/^https?:\/\//i, "")}</div>}
+              {pro.bio && <div><strong>Bio:</strong> {pro.bio}</div>}
               <div>
                 <strong>Plan:</strong> {pro.plan === "pro" ? "WeeSubby Pro" : "Free"}
                 {" · "}<strong>Rating:</strong> {pro.reviews_count ? `${pro.rating} (${pro.reviews_count} review${pro.reviews_count === 1 ? "" : "s"})` : "no reviews"}
               </div>
               <div>
                 <strong>Status:</strong>{" "}
-                {pro.deactivated_at ? `Deactivated ${when(pro.deactivated_at)}`
-                  : pro.denied_at ? `Denied ${when(pro.denied_at)}${pro.denial_reason ? ` (${pro.denial_reason})` : ""}`
-                  : pro.verified ? "Verified"
+                {pro.denied_at ? `Denied ${when(pro.denied_at)}`
+                  : pro.verified ? `Verified${pro.verified_at ? ` ${when(pro.verified_at)}` : ""}`
                   : hasCredentialsOnFile(pro) ? "Waiting for verification"
                   : "No documents uploaded"}
+                {pro.deactivated_at ? ` · Off the board since ${when(pro.deactivated_at)}` : ""}
               </div>
+              {pro.denied_at && (
+                <div style={{ color: "#b91c1c" }}><strong>Denial reason:</strong> {pro.denial_reason || "(no reason recorded)"}</div>
+              )}
               <div style={{ marginTop: 8 }}>
-                <CredentialList contractor={pro} reqMap={tradeReqMap} showDocs showNotes />
+                <CredentialReviewPanel contractor={pro} reqMap={tradeReqMap} onSave={adminSaveCredentialReview} />
+              </div>
+              <div style={row}>
+                {pro.verified ? (
+                  <button className="btn btn-outline btn-sm" onClick={() => adminSetVerified(pro, false)} disabled={adminBusy}>Un-verify</button>
+                ) : (
+                  <button className="btn btn-gold btn-sm" onClick={() => adminSetVerified(pro, true)} disabled={adminBusy}>{pro.denied_at ? "Approve anyway" : "Verify"}</button>
+                )}
+                {!pro.verified && (
+                  <button className="btn btn-outline btn-sm" onClick={() => openDenyModal(pro)} style={danger}>{pro.denied_at ? "Edit denial reason" : "Deny"}</button>
+                )}
+                {pro.deactivated_at ? (
+                  <button className="btn btn-gold btn-sm" onClick={() => setContractorDeactivated(pro, false)}>Put back on board</button>
+                ) : (
+                  <button className="btn btn-outline btn-sm" onClick={() => setContractorDeactivated(pro, true)} style={danger}>Take off board</button>
+                )}
               </div>
             </div>
           </>
         )}
 
-        {heading(`JOBS POSTED (${posted.length})`)}
-        {posted.length ? <div style={{ display: "grid", gap: 6 }}>{posted.map(j => jobRow(j, j.accepted_by ? ` · accepted by ${contractors.find(c => c.user_id === j.accepted_by)?.name || "a pro"}` : ""))}</div> : none("No jobs posted.")}
+        {!u.guest && (
+          <>
+            {heading(`JOBS POSTED (${posted.length})`)}
+            {posted.length ? <div style={{ display: "grid", gap: 6 }}>{posted.map(j => jobCard(j, j.accepted_by ? ` · accepted by ${contractors.find(c => c.user_id === j.accepted_by)?.name || "a pro"}` : ""))}</div> : none("No jobs posted.")}
+          </>
+        )}
 
         {pro && (
           <>
             {heading(`JOBS WORKED (${worked.length})`)}
-            {worked.length ? <div style={{ display: "grid", gap: 6 }}>{worked.map(j => jobRow(j, j.homeowner_name ? ` · for ${j.homeowner_name}` : ""))}</div> : none("No jobs accepted.")}
+            {worked.length ? <div style={{ display: "grid", gap: 6 }}>{worked.map(j => jobCard(j, ""))}</div> : none("No jobs accepted.")}
           </>
         )}
 
@@ -1894,41 +1950,55 @@ function avatarInitials(name) {
             {tickets.map(t => (
               <div key={t.id} style={box}>
                 <div style={{ fontWeight: 600, color: "#0f172a" }}>
-                  {t.subject} <span className="badge" style={{ marginLeft: 4 }}>{t.status === "open" ? "Open" : "Closed"}</span>
+                  {t.subject}{" "}
+                  {t.status === "open"
+                    ? <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>OPEN</span>
+                    : <span className="badge avail" style={{ marginLeft: 4 }}>closed</span>}
                 </div>
                 <div style={{ color: "#475569", whiteSpace: "pre-wrap" }}>{t.body}</div>
-                <div style={{ color: "#64748b" }}>{when(t.created_at)}</div>
+                <div style={{ color: "#64748b" }}>{new Date(t.created_at).toLocaleString()}</div>
+                <div style={row}>
+                  <a href={`mailto:${t.email}?subject=Re: ${encodeURIComponent(t.subject)}`} className="btn btn-gold btn-sm" style={{ textDecoration: "none" }}>Reply by email</a>
+                  {t.status === "open" ? (
+                    <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "closed", resolved_at: new Date().toISOString(), resolved_by: user.id })}>Mark closed</button>
+                  ) : (
+                    <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "open", resolved_at: null, resolved_by: null })}>Reopen</button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         ) : none("No support tickets.")}
 
-        {heading(`JOB RELEASES (${releases.length})`)}
-        {releases.length ? (
-          <div style={{ display: "grid", gap: 6 }}>
-            {releases.map(r => {
-              const job = jobs.find(j => j.id === r.job_id);
-              const by = contractors.find(c => c.id === r.contractor_row_id);
-              return (
-                <div key={r.id} style={box}>
-                  <div style={{ fontWeight: 600, color: "#0f172a" }}>
-                    {r.contractor_user_id === u.id ? "Released" : `${by?.name || "A pro"} released`}: {job?.title || "(job removed)"}
-                  </div>
-                  <div style={{ color: "#dc2626" }}>Reason: {r.reason}</div>
-                  {r.notes && <div style={{ color: "#475569" }}>Notes: {r.notes}</div>}
-                  <div style={{ color: "#64748b" }}>{when(r.created_at)}</div>
-                </div>
-              );
-            })}
-          </div>
-        ) : none("No job releases.")}
+        {!u.guest && (
+          <>
+            {heading(`JOB RELEASES (${releases.length})`)}
+            {releases.length ? (
+              <div style={{ display: "grid", gap: 6 }}>
+                {releases.map(r => {
+                  const job = jobs.find(j => j.id === r.job_id);
+                  const by = contractors.find(c => c.id === r.contractor_row_id);
+                  return (
+                    <div key={r.id} style={box}>
+                      <div style={{ fontWeight: 600, color: "#0f172a" }}>
+                        {r.contractor_user_id === u.id ? "Released" : `${by?.name || "A pro"} released`}: {job?.title || "(job removed)"}
+                      </div>
+                      <div style={{ color: "#dc2626" }}>Reason: {r.reason}</div>
+                      {r.notes && <div style={{ color: "#475569" }}>Notes: {r.notes}</div>}
+                      <div style={{ color: "#64748b" }}>{when(r.created_at)}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : none("No job releases.")}
+          </>
+        )}
       </div>
     );
   }
 
-  function isActiveJob(j) {
-    return !j.deleted_at && j.status !== "completed";
-  }
+  // Needs the private credentials row, so only meaningful for the pro
+  // themselves, admins, and a hiring customer.
   function hasCredentialsOnFile(c) {
     return !!(c && (c.business_license_path || c.license_path) && c.insurance_path);
   }
@@ -3671,395 +3741,89 @@ function avatarInitials(name) {
             )}
             </AdminSection>
 
-            {/* Denied contractors — data stays visible for admin review */}
-            {contractors.filter(c => c.denied_at).length > 0 && (
-              <AdminSection id="denied" title="Denied" summary={`${contractors.filter(c => c.denied_at).length} denied`}>
-                {() => (
-                <div style={{ display: "grid", gap: 12 }}>
-                  {contractors.filter(c => c.denied_at).map(c => (
-                    <details key={c.id} className="card" style={{ padding: 0, borderColor: "#fecaca" }}>
-                      <summary style={{ padding: 14, cursor: "pointer", listStyle: "none", display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                          <Avatar initials={c.avatar} size={36} />
-                          <div>
-                            <div style={{ fontWeight: 600 }}>{c.name} <span className="badge unavail" style={{ marginLeft: 6 }}>Denied</span></div>
-                            <div style={{ fontSize: "0.875rem", color: "#475569" }}>{contractorTrades(c).join(" · ")} · {c.location}</div>
-                          </div>
-                        </div>
-                        <span style={{ fontSize: "0.875rem", color: "#64748b" }}>▾</span>
-                      </summary>
-                      <div style={{ padding: "0 14px 14px" }}>
-                        <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 8, padding: 12, marginBottom: 10, fontSize: "0.9375rem", color: "#b91c1c" }}>
-                          <div style={{ fontSize: "0.8125rem", letterSpacing: 1, fontWeight: 700, marginBottom: 4 }}>REASON</div>
-                          {c.denial_reason || "(no reason recorded)"}
-                          <div style={{ color: "#475569", fontSize: "0.875rem", marginTop: 6 }}>Denied {new Date(c.denied_at).toLocaleString()}</div>
-                        </div>
-                        <div style={{ marginBottom: 10 }}>
-                          <CredentialReviewPanel contractor={c} reqMap={tradeReqMap} onSave={adminSaveCredentialReview} />
-                        </div>
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                          <button className="btn btn-gold btn-sm" onClick={() => adminSetVerified(c, true)}>Approve anyway</button>
-                          <button className="btn btn-outline btn-sm" onClick={() => openDenyModal(c)}>Edit denial reason</button>
-                          <button className="btn btn-outline btn-sm" onClick={() => adminDeleteContractor(c)} disabled={adminBusy} style={{ borderColor: "#f87171", color: "#b91c1c" }}>
-                          Delete profile
-                        </button>
-                          {c.user_id && !adminList.some(a => a.user_id === c.user_id) && (
-                            <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(c.user_id)}>Message pro</button>
-                          )}
-                        </div>
-                      </div>
-                    </details>
-                  ))}
-                </div>
-                )}
-              </AdminSection>
-            )}
-
-            <AdminSection
-              id="verified"
-              title="Verified Contractors"
-              summary={`${contractors.filter(c => c.verified && !c.deactivated_at).length} on the board · ${contractors.filter(c => c.verified && c.deactivated_at).length} off`}
-              counts={{ active: contractors.filter(c => c.verified && !c.deactivated_at).length, inactive: contractors.filter(c => c.verified && c.deactivated_at).length }}
-              hint="Active = on the board. Inactive = taken off the board."
-            >
-            {filter => {
-              const shownPros = byStatus(contractors.filter(c => c.verified), filter, c => !c.deactivated_at);
-              return shownPros.length === 0 ? (
-              <div style={{ color: "#64748b", padding: 12 }}>None here.</div>
-            ) : (
-              <div style={{ display: "grid", gap: 12 }}>
-                {shownPros.map(c => (
-                  <details key={c.id} className="card" style={{ padding: 0 }}>
-                    <summary style={{ padding: 14, cursor: "pointer", listStyle: "none", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0 }}>
-                        <Avatar initials={c.avatar} size={36} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600 }}>
-                            {c.name}
-                            <span className="badge avail" style={{ marginLeft: 6 }}>✓ Verified pro</span>
-                            {c.deactivated_at && <span className="badge unavail" style={{ marginLeft: 4 }}>Off board</span>}
-                          </div>
-                          <div style={{ fontSize: "0.875rem", color: "#475569" }}>{contractorTrades(c).join(" · ")} · {c.location}</div>
-                        </div>
-                      </div>
-                      <div style={{ fontSize: "0.875rem", color: "#64748b" }}>tap to expand ▾</div>
-                    </summary>
-                    <div style={{ padding: "0 16px 16px" }}>
-                      <div style={{ background: "#f8fafc", borderRadius: 10, padding: 12, fontSize: "0.9375rem", lineHeight: 1.75, marginBottom: 12 }}>
-                        <div><strong>Trades:</strong> {contractorTrades(c).join(", ")}</div>
-                        <div><strong>Location:</strong> {c.location}</div>
-                        {c.hourly != null && <div><strong>Hourly:</strong> ${c.hourly}/hr</div>}
-                        {c.website && <div><strong>Website:</strong> <a href={/^https?:\/\//i.test(c.website) ? c.website : `https://${c.website}`} target="_blank" rel="noreferrer" style={{ color: "#047857", textDecoration: "underline" }}>{c.website.replace(/^https?:\/\//i, "")}</a></div>}
-                        {c.bio && <div style={{ marginTop: 6 }}><strong>Bio:</strong> {c.bio}</div>}
-                      </div>
-                      <div style={{ marginBottom: 12 }}>
-                        <CredentialReviewPanel contractor={c} reqMap={tradeReqMap} onSave={adminSaveCredentialReview} />
-                        {c.verified_at && (
-                          <div style={{ marginTop: 6, color: "#64748b", fontSize: "0.875rem" }}>
-                            Profile approved {new Date(c.verified_at).toLocaleString()}
-                          </div>
-                        )}
-                      </div>
-                      {(() => {
-                        const acceptedJobs = jobs.filter(j => c.user_id && j.accepted_by === c.user_id && !j.deleted_at);
-                        if (acceptedJobs.length === 0) return null;
-                        return (
-                          <div style={{ background: "#f8fafc", borderRadius: 10, padding: 12, marginBottom: 12 }}>
-                            <div style={{ fontSize: "0.8125rem", fontWeight: 700, letterSpacing: 1, color: "#b04a17", marginBottom: 8 }}>
-                              JOBS ACCEPTED ({acceptedJobs.length})
-                            </div>
-                            <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: "0.875rem", color: "#0f172a" }}>
-                              {acceptedJobs.map(j => (
-                                <div key={j.id} style={{ borderLeft: "2px solid #e2e8f0", paddingLeft: 10 }}>
-                                  <div>
-                                    <strong>{j.title}</strong>
-                                    {" · "}
-                                    <span style={{ color: j.status === "completed" ? "#047857" : "#b04a17" }}>{j.status}</span>
-                                  </div>
-                                  <div style={{ color: "#475569" }}>{j.trade} · {j.location}{j.budget != null ? ` · $${Number(j.budget).toLocaleString()}` : ""}</div>
-                                  {(j.homeowner_name || j.homeowner_email) && (
-                                    <div style={{ color: "#475569" }}>
-                                      Posted by <strong style={{ color: "#0f172a" }}>{j.homeowner_name || j.homeowner_email}</strong>
-                                      {j.homeowner_email && j.homeowner_name && ` · ${j.homeowner_email}`}
-                                    </div>
-                                  )}
-                                  {j.accepted_at && <div style={{ color: "#64748b" }}>Accepted {new Date(j.accepted_at).toLocaleString()}</div>}
-                                  {j.completed_at && <div style={{ color: "#64748b" }}>Completed {new Date(j.completed_at).toLocaleString()}</div>}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <button className="btn btn-outline btn-sm" onClick={() => adminSetVerified(c, false)} disabled={adminBusy}>
-                          Un-verify
-                        </button>
-                        {c.user_id && !adminList.some(a => a.user_id === c.user_id) && (
-                          <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(c.user_id)}>Message pro</button>
-                        )}
-                        {c.deactivated_at ? (
-                          <button className="btn btn-gold btn-sm" onClick={() => setContractorDeactivated(c, false)}>
-                            Put back on board
-                          </button>
-                        ) : (
-                          <button className="btn btn-outline btn-sm" onClick={() => setContractorDeactivated(c, true)} style={{ borderColor: "#f87171", color: "#b91c1c" }}>
-                            Take off board
-                          </button>
-                        )}
-                        <button className="btn btn-outline btn-sm" onClick={() => adminDeleteContractor(c)} disabled={adminBusy} style={{ borderColor: "#f87171", color: "#b91c1c" }}>
-                          Delete profile
-                        </button>
-                      </div>
-                    </div>
-                  </details>
-                ))}
-              </div>
-            );
-            }}
-            </AdminSection>
-
             <AdminSection
               id="users"
               title="Users"
-              summary={`${adminUsers.length} total · ${adminUsers.filter(u => u.contractor_id).length} pros · ${adminUsers.filter(u => !u.contractor_id).length} customers`}
-              counts={{ active: adminUsers.filter(isActiveUser).length, inactive: adminUsers.filter(u => !isActiveUser(u)).length }}
-              hint="Inactive = pros whose profile is deactivated (taken off the board)."
+              summary={`${adminUsers.length} total · ${adminUsers.filter(u => u.contractor_id).length} pros · ${adminUsers.filter(u => !u.contractor_id).length} customers · ${supportTickets.filter(t => t.status === "open").length} open ticket${supportTickets.filter(t => t.status === "open").length === 1 ? "" : "s"}`}
+              defaultOpen
             >
-            {filter => {
+            {() => {
+              // Everyone with an account, plus anyone who sent a support ticket without one.
+              const known = new Set(adminUsers.map(u => (u.email || "").toLowerCase()));
+              const guests = [...new Set(supportTickets.filter(t => !t.user_id).map(t => (t.email || "").toLowerCase()))]
+                .filter(e => e && !known.has(e))
+                .map(e => ({ id: `guest:${e}`, email: e, guest: true }));
+              const people = [...adminUsers, ...guests].sort((x, y) => (x.email || "").localeCompare(y.email || ""));
               const q = adminUserSearch.trim().toLowerCase();
-              const shown = byStatus(adminUsers, filter, isActiveUser).filter(u =>
-                (!q || (u.name || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q)) &&
-                (adminUserRole === "" ||
-                  (adminUserRole === "pro" && u.contractor_id) ||
-                  (adminUserRole === "customer" && !u.contractor_id) ||
-                  (adminUserRole === "admin" && u.is_admin)));
+              const matches = q
+                ? people.filter(u => (u.email || "").toLowerCase().includes(q) || (u.name || "").toLowerCase().includes(q))
+                : people;
+              const showList = q || adminShowAllUsers;
+              const openTickets = u => supportTickets.filter(t => t.status === "open" &&
+                ((!u.guest && t.user_id === u.id) || (t.email || "").toLowerCase() === (u.email || "").toLowerCase())).length;
               return (
                 <div>
-                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
-                    <label htmlFor="admin-user-search" className="sr-only">Search users</label>
-                    <input
-                      id="admin-user-search"
-                      type="search"
-                      placeholder="Search by email or name"
-                      value={adminUserSearch}
-                      onChange={e => setAdminUserSearch(e.target.value)}
-                      style={{ flex: 1, minWidth: 200 }}
-                    />
-                    <label htmlFor="admin-user-role" className="sr-only">Filter by account type</label>
-                    <select id="admin-user-role" value={adminUserRole} onChange={e => setAdminUserRole(e.target.value)}>
-                      <option value="">All users</option>
-                      <option value="pro">Pros</option>
-                      <option value="customer">Customers</option>
-                      <option value="admin">Admins</option>
-                    </select>
-                  </div>
-                  {shown.length === 0 ? (
-                    <div style={{ color: "#64748b", padding: 12 }}>{adminUsers.length === 0 ? "No users yet." : "No users match."}</div>
-                  ) : (
-                    <div style={{ display: "grid", gap: 6 }}>
-                      {shown.map(u => {
-                        const pro = u.contractor_id ? contractors.find(c => c.id === u.contractor_id) : null;
-                        return (
-                          <div key={u.id} style={{ padding: "10px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem" }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-                              <div style={{ fontWeight: 600, minWidth: 0 }}>
-                                {u.name || u.email}
-                                {u.contractor_id
-                                  ? <span className="badge" style={{ marginLeft: 6 }}>Pro</span>
-                                  : <span className="badge" style={{ marginLeft: 6 }}>Customer</span>}
-                                {pro?.deactivated_at
-                                  ? <span className="badge unavail" style={{ marginLeft: 4 }}>Deactivated</span>
-                                  : pro?.verified && <span className="badge avail" style={{ marginLeft: 4 }}>Verified</span>}
-                                {u.is_admin && <span className="badge" style={{ marginLeft: 4 }}>🛡 Admin</span>}
-                                {!u.confirmed && <span className="badge unavail" style={{ marginLeft: 4 }}>Email not confirmed</span>}
-                              </div>
-                              <div style={{ color: "#64748b", fontSize: "0.875rem" }}>Joined {new Date(u.created_at).toLocaleDateString()}</div>
+                  <label htmlFor="admin-user-search" className="sr-only">Search by email or name</label>
+                  <input
+                    id="admin-user-search"
+                    type="search"
+                    placeholder="Search by email or name"
+                    value={adminUserSearch}
+                    onChange={e => { setAdminUserSearch(e.target.value); setAdminUserOpen(null); }}
+                    autoComplete="off"
+                    style={{ width: "100%", marginBottom: 10 }}
+                  />
+                  {!q && (
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={() => { setAdminShowAllUsers(v => !v); setAdminUserOpen(null); }}
+                      aria-expanded={adminShowAllUsers}
+                      style={{ width: "100%", justifyContent: "space-between", display: "flex", marginBottom: 10 }}
+                    >
+                      <span>All users ({people.length})</span>
+                      <span>{adminShowAllUsers ? "▴" : "▾"}</span>
+                    </button>
+                  )}
+                  {showList && (
+                    matches.length === 0 ? (
+                      <div style={{ color: "#64748b", padding: 12 }}>{people.length === 0 ? "No users yet." : "No one matches that."}</div>
+                    ) : (
+                      <div style={{ display: "grid", gap: 4 }}>
+                        {matches.map(u => {
+                          const pro = !u.guest && u.contractor_id ? contractors.find(c => c.id === u.contractor_id) : null;
+                          const open = adminUserOpen === u.id;
+                          const ticketsOpen = openTickets(u);
+                          return (
+                            <div key={u.id}>
+                              <button
+                                onClick={() => setAdminUserOpen(open ? null : u.id)}
+                                aria-expanded={open}
+                                style={{
+                                  width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
+                                  padding: "10px 12px", borderRadius: 8, cursor: "pointer", fontSize: "0.9375rem",
+                                  border: `1px solid ${open ? "#db6b33" : "#e2e8f0"}`, background: open ? "#fdf1e9" : "#f8fafc", color: "#0f172a",
+                                }}
+                              >
+                                <span style={{ fontWeight: 600, overflowWrap: "anywhere", flexBasis: "100%" }}>{u.email}</span>
+                                {u.guest ? <span className="badge">No account</span>
+                                  : pro ? <span className="badge">Pro</span> : <span className="badge">Customer</span>}
+                                {pro && !pro.verified && hasCredentialsOnFile(pro) && !pro.denied_at && <span className="badge" style={{ background: "#ffedd5", color: "#9a3412" }}>Pending</span>}
+                                {pro?.denied_at && <span className="badge unavail">Denied</span>}
+                                {pro?.deactivated_at && <span className="badge unavail">Off board</span>}
+                                {(u.is_admin || adminList.some(a => a.user_id === u.id)) && <span className="badge">🛡 Admin</span>}
+                                {ticketsOpen > 0 && <span className="badge" style={{ background: "#ffedd5", color: "#9a3412" }}>{ticketsOpen} open ticket{ticketsOpen === 1 ? "" : "s"}</span>}
+                                <span style={{ color: "#64748b", marginLeft: "auto" }}>{open ? "▴" : "▾"}</span>
+                              </button>
+                              {open && renderAdminAccount(u, pro)}
                             </div>
-                            <div style={{ color: "#475569", fontSize: "0.875rem", marginTop: 2, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                              <span>
-                              {u.name && <>{u.email} · </>}
-                              {u.jobs_posted} job{u.jobs_posted === 1 ? "" : "s"} posted
-                              {" · "}last sign-in {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleDateString() : "never"}
-                              </span>
-                              <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                <button
-                                  className={adminUserOpen === u.id ? "btn btn-gold btn-sm" : "btn btn-outline btn-sm"}
-                                  onClick={() => setAdminUserOpen(adminUserOpen === u.id ? null : u.id)}
-                                  aria-expanded={adminUserOpen === u.id}
-                                >
-                                  {adminUserOpen === u.id ? "Hide account" : "View account"}
-                                </button>
-                                {!u.is_admin && (
-                                  <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(u.id)}>Message</button>
-                                )}
-                                {pro && (
-                                  <button className="btn btn-outline btn-sm" onClick={() => adminDeleteContractor(pro)} disabled={adminBusy} style={{ borderColor: "#f87171", color: "#b91c1c" }}>
-                                    Delete profile
-                                  </button>
-                                )}
-                              </span>
-                            </div>
-                            {adminUserOpen === u.id && renderAdminAccount(u, pro)}
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+                    )
                   )}
                 </div>
               );
             }}
-            </AdminSection>
-
-            <AdminSection
-              id="jobs"
-              title="All Jobs"
-              summary={`${jobs.filter(j => !j.deleted_at).length} live · ${jobs.filter(j => j.deleted_at).length} removed`}
-              counts={{ active: jobs.filter(isActiveJob).length, inactive: jobs.filter(j => !isActiveJob(j)).length }}
-              hint="Active = open or in progress. Inactive = completed or removed."
-            >
-            {filter => {
-              const shownJobs = byStatus(jobs, filter, isActiveJob);
-              return shownJobs.length === 0 ? (
-              <div style={{ color: "#64748b", padding: 12 }}>{jobs.length === 0 ? "No jobs yet." : "None here."}</div>
-            ) : (
-              <div style={{ display: "grid", gap: 8 }}>
-                {shownJobs.map(j => (
-                  <div key={j.id} className="card" style={{ padding: 12, fontSize: "0.9375rem", opacity: j.deleted_at ? 0.7 : 1, borderColor: j.deleted_at ? "#fecaca" : undefined }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
-                      <div style={{ fontWeight: 600 }}>
-                        {j.title}
-                        <span className="badge" style={{ marginLeft: 6 }}>{j.trade}</span>
-                        {j.deleted_at
-                          ? <span className="badge unavail" style={{ marginLeft: 4 }}>Removed</span>
-                          : j.status === "completed"
-                            ? <span className="badge avail" style={{ marginLeft: 4 }}>Completed</span>
-                            : j.accepted_by
-                              ? <span className="badge avail" style={{ marginLeft: 4 }}>Accepted</span>
-                              : <span className="badge" style={{ marginLeft: 4 }}>Open</span>}
-                      </div>
-                      <div style={{ color: "#64748b", fontSize: "0.875rem" }}>{new Date(j.created_at).toLocaleString()}</div>
-                    </div>
-                    <div style={{ color: "#475569", marginBottom: 6 }}>
-                      {j.location}
-                      {j.budget != null && ` · $${Number(j.budget).toLocaleString()}`}
-                    </div>
-                    {(j.homeowner_name || j.homeowner_email) && (
-                      <div style={{ color: "#475569", marginBottom: 6, fontSize: "0.875rem" }}>
-                        Posted by <strong style={{ color: "#0f172a" }}>{j.homeowner_name || j.homeowner_email}</strong>
-                        {j.homeowner_email && j.homeowner_name && ` · ${j.homeowner_email}`}
-                        {j.homeowner_phone && ` · ${j.homeowner_phone}`}
-                      </div>
-                    )}
-                    {j.accepted_by && (() => {
-                      const acc = contractors.find(c => c.user_id === j.accepted_by);
-                      return acc ? (
-                        <div style={{ color: "#475569", marginBottom: 6, fontSize: "0.875rem" }}>
-                          Accepted by <strong style={{ color: "#0f172a" }}>{acc.name}</strong>
-                        </div>
-                      ) : null;
-                    })()}
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-                      {!j.deleted_at && !j.accepted_by && (
-                        <button className="btn btn-outline btn-sm" onClick={() => openJobEdit(j)}>Edit job</button>
-                      )}
-                      {j.posted_by && !adminList.some(a => a.user_id === j.posted_by) && (
-                        <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(j.posted_by, `About your job "${j.title}" (${j.trade}): `)}>Message poster</button>
-                      )}
-                      {j.deleted_at ? (
-                        <button className="btn btn-gold btn-sm" onClick={() => adminRestoreJob(j)}>Restore</button>
-                      ) : (
-                        <button className="btn btn-outline btn-sm" onClick={() => adminRemoveJob(j)} style={{ borderColor: "#f87171", color: "#b91c1c" }}>Remove from board</button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            );
-            }}
-            </AdminSection>
-
-            <AdminSection
-              id="tickets"
-              title="Support Tickets"
-              summary={`${supportTickets.filter(t => t.status === "open").length} open · ${supportTickets.length} total`}
-              counts={{ active: supportTickets.filter(t => t.status === "open").length, inactive: supportTickets.filter(t => t.status !== "open").length }}
-              hint="Active = open. Inactive = closed."
-              defaultOpen
-            >
-            {filter => {
-              const shownTickets = byStatus(supportTickets, filter, t => t.status === "open");
-              return shownTickets.length === 0 ? (
-              <div style={{ color: "#64748b", padding: 12 }}>{supportTickets.length === 0 ? "No tickets yet." : "None here."}</div>
-            ) : (
-              <div style={{ display: "grid", gap: 8 }}>
-                {shownTickets.map(t => (
-                  <details key={t.id} className="card" style={{ padding: 0 }}>
-                    <summary style={{ padding: 12, cursor: "pointer", listStyle: "none", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {t.subject}
-                          {t.status === "open" ? <span className="badge" style={{ marginLeft: 8, background: "#ffedd5", color: "#9a3412" }}>OPEN</span> : <span className="badge avail" style={{ marginLeft: 8 }}>closed</span>}
-                        </div>
-                        <div style={{ fontSize: "0.875rem", color: "#475569" }}>{t.email} · {new Date(t.created_at).toLocaleString()}</div>
-                      </div>
-                      <span style={{ fontSize: "0.875rem", color: "#64748b" }}>▾</span>
-                    </summary>
-                    <div style={{ padding: "0 14px 14px" }}>
-                      <div style={{ background: "#f8fafc", borderRadius: 8, padding: 12, fontSize: "0.9375rem", whiteSpace: "pre-wrap", marginBottom: 10, color: "#0f172a" }}>
-                        {t.body}
-                      </div>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <a href={`mailto:${t.email}?subject=Re: ${encodeURIComponent(t.subject)}`} className="btn btn-gold btn-sm" style={{ textDecoration: "none" }}>Reply by email</a>
-                        {t.status === "open" ? (
-                          <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "closed", resolved_at: new Date().toISOString(), resolved_by: user.id })}>Mark closed</button>
-                        ) : (
-                          <button className="btn btn-outline btn-sm" onClick={() => adminUpdateTicket(t, { status: "open", resolved_at: null, resolved_by: null })}>Reopen</button>
-                        )}
-                      </div>
-                    </div>
-                  </details>
-                ))}
-              </div>
-            );
-            }}
-            </AdminSection>
-
-            <AdminSection id="releases" title="Job Releases" summary={`${jobReleases.length} total`}>
-            {() => jobReleases.length === 0 ? (
-              <div style={{ color: "#64748b", padding: 12 }}>No releases yet.</div>
-            ) : (
-              <div style={{ display: "grid", gap: 8 }}>
-                {jobReleases.map(r => {
-                  const contractor = contractors.find(c => c.id === r.contractor_row_id);
-                  const job = jobs.find(j => j.id === r.job_id);
-                  return (
-                    <div key={r.id} className="card" style={{ padding: 14, fontSize: "0.9375rem" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                        <div style={{ fontWeight: 600 }}>
-                          {contractor?.name || "Contractor"} <span style={{ color: "#475569", fontWeight: 400 }}>released</span>
-                        </div>
-                        <div style={{ color: "#64748b", fontSize: "0.875rem" }}>{new Date(r.created_at).toLocaleString()}</div>
-                      </div>
-                      <div style={{ background: "#f8fafc", borderRadius: 8, padding: 10, marginBottom: 8, fontSize: "0.875rem", lineHeight: 1.6 }}>
-                        <div style={{ color: "#475569", fontWeight: 700, letterSpacing: 1, fontSize: "0.8125rem", marginBottom: 4 }}>JOB</div>
-                        <div style={{ color: "#0f172a", fontWeight: 600 }}>{job?.title || "(job removed)"}</div>
-                        {job && <div style={{ color: "#475569" }}>{job.trade} · {job.location}{job.budget != null ? ` · $${Number(job.budget).toLocaleString()}` : ""}</div>}
-                        {job && (job.homeowner_name || job.homeowner_email) && (
-                          <div style={{ color: "#475569", marginTop: 4 }}>
-                            Posted by: <strong style={{ color: "#0f172a" }}>{job.homeowner_name || job.homeowner_email}</strong>
-                            {job.homeowner_email && job.homeowner_name && <> · {job.homeowner_email}</>}
-                            {job.homeowner_phone && <> · {job.homeowner_phone}</>}
-                          </div>
-                        )}
-                      </div>
-                      <div style={{ color: "#dc2626", marginBottom: r.notes ? 6 : 0 }}><strong>Reason:</strong> {r.reason}</div>
-                      {r.notes && <div style={{ color: "#475569" }}>Notes: {r.notes}</div>}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
             </AdminSection>
 
           </section>
