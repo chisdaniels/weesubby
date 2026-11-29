@@ -368,6 +368,8 @@ export default function App() {
   const isContractor = !!myContractor;
   const isCustomer   = isSignedIn;
   const isPro        = myContractor?.plan === "pro";
+  // The owner admin is the only one who can remove admins (migration 043).
+  const amOwner      = !!user && adminList.some(a => a.user_id === user.id && a.is_owner);
 
   // A cancelled Pro plan stays active until its paid period ends; show when,
   // and whether it's managed through the website (Stripe) or Apple.
@@ -1514,9 +1516,14 @@ export default function App() {
   }
 
   async function adminRemoveAdmin(row) {
-    if (row.user_id === user.id) { notify("You can't remove yourself."); return; }
-    const { error } = await supabase.from("admins").delete().eq("user_id", row.user_id);
+    if (!amOwner) { notify("Only the owner can remove admins."); return; }
+    if (row.is_owner) { notify("The owner can't be removed."); return; }
+    if (!confirm(`Remove ${row.email} as an admin?`)) return;
+    // .select() returns the deleted rows, so a delete the database refused
+    // (not the owner) shows up as zero rows instead of a silent success.
+    const { data, error } = await supabase.from("admins").delete().eq("user_id", row.user_id).select("user_id");
     if (error) { notify("Remove failed: " + error.message); return; }
+    if (!data?.length) { notify("Remove failed: only the owner can remove admins."); return; }
     setAdminList(prev => prev.filter(a => a.user_id !== row.user_id));
     notify(`Removed ${row.email}.`);
   }
@@ -3591,12 +3598,16 @@ function avatarInitials(name) {
             <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
               {adminList.map(a => (
                 <div key={a.user_id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem" }}>
-                  <span>🛡 {a.email}</span>
-                  {a.user_id !== user.id && (
+                  <span>{a.is_owner ? "👑" : "🛡"} {a.email}{a.is_owner && <span className="badge" style={{ marginLeft: 6 }}>Owner</span>}</span>
+                  {/* Only the owner can remove admins (enforced in the database, migration 043). */}
+                  {amOwner && !a.is_owner && (
                     <button className="btn btn-outline btn-sm" onClick={() => adminRemoveAdmin(a)}>Remove</button>
                   )}
                 </div>
               ))}
+              {!amOwner && (
+                <div style={{ fontSize: "0.875rem", color: "#64748b", padding: "4px 2px" }}>Only the owner can remove admins.</div>
+              )}
               {adminInvites.map(i => (
                 <div key={i.email} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem", color: "#475569" }}>
                   <span>⏳ {i.email} (pending — becomes admin on next sign-in)</span>
