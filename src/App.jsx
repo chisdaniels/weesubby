@@ -627,6 +627,35 @@ export default function App() {
     })();
   }, [isAdmin]);
 
+  // Admin page: keep support up to date while it's open, so a ticket a customer
+  // just answered by email shows up in Support without reloading the page.
+  // Refreshes every 30 seconds and whenever the window comes back into view.
+  useEffect(() => {
+    if (!isAdmin || tab !== "admin") return;
+    let stopped = false;
+    const refresh = async () => {
+      if (document.visibilityState === "hidden") return;
+      const [tRes, repRes] = await Promise.all([
+        supabase.from("support_tickets").select("*").order("created_at", { ascending: false }),
+        supabase.from("support_ticket_replies").select("*").order("created_at"),
+      ]);
+      if (stopped) return;
+      if (!tRes.error) setSupportTickets(tRes.data || []);
+      if (!repRes.error) setSupportReplies(repRes.data || []);
+    };
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [isAdmin, tab]);
+
   useEffect(() => {
     const meta = user?.user_metadata ?? {};
     setCustomerProfile({
