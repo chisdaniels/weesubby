@@ -142,8 +142,12 @@ function latestMessage(text: string, html: string): string {
     if (/^_{5,}\s*$/.test(line) && /^From:/i.test(next)) break;                                  // Outlook web
     if (/^From:\s.+/i.test(line) && /^(Sent|Date):/i.test(next)) break;
     if (/^>/.test(line)) continue;                                                                // quoted lines
+    if (/^--\s*$/.test(line)) break;                                                              // standard signature divider
     out.push(line);
   }
+  // Phone / mail-app signatures at the end ("Sent from my iPhone", "Get Outlook for iOS", ...).
+  const SIGNATURE = /^(sent from (my |the )?.{0,40}|sent via .{0,40}|get outlook for (ios|android)|download outlook for (ios|android)|sent with .{0,30})$/i;
+  while (out.length && (out[out.length - 1].trim() === "" || SIGNATURE.test(out[out.length - 1].trim()))) out.pop();
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
@@ -153,7 +157,8 @@ async function validSignature(headers: Headers, body: string, secret: string): P
   const id = headers.get("svix-id"), ts = headers.get("svix-timestamp"), sigs = headers.get("svix-signature");
   if (!id || !ts || !sigs) return false;
   if (Math.abs(Date.now() / 1000 - Number(ts)) > 5 * 60) return false; // replay window
-  const keyBytes = Uint8Array.from(atob(secret.replace(/^whsec_/, "")), c => c.charCodeAt(0));
+  const keyBytes = secretBytes(secret);
+  if (!keyBytes) return false;
   const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${id}.${ts}.${body}`));
   const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
@@ -161,6 +166,22 @@ async function validSignature(headers: Headers, body: string, secret: string): P
     const [version, sig] = part.split(",");
     return version === "v1" && sig && sameString(sig, expected);
   });
+}
+
+// The "whsec_..." secret as raw bytes. Forgiving about how it was pasted:
+// surrounding quotes, spaces or line breaks, and base64url characters.
+// Logs only the shape of a bad value, never the value itself.
+function secretBytes(secret: string): Uint8Array | null {
+  let s = secret.trim().replace(/^["']|["']$/g, "").trim();
+  s = s.replace(/^whsec_/i, "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  try {
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  } catch {
+    const bad = [...new Set(s.replace(/[A-Za-z0-9+/=]/g, ""))].map(c => JSON.stringify(c)).join(" ");
+    console.error(`RESEND_INBOUND_WEBHOOK_SECRET isn't a valid signing secret (${secret.length} characters, starts with "${secret.trim().slice(0, 6)}", unexpected characters: ${bad || "none"}). Copy it again from the webhook in Resend.`);
+    return null;
+  }
 }
 
 function sameString(a: string, b: string): boolean {
