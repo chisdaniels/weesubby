@@ -334,7 +334,6 @@ export default function App() {
   const [jobReleases, setJobReleases] = useState([]);
   const [supportTickets, setSupportTickets] = useState([]);
   const [supportReplies, setSupportReplies] = useState([]);   // admin replies to tickets (migration 044)
-  const [adminSupportOpen, setAdminSupportOpen] = useState(false); // Admin → Users → Support inbox
   const [ticketDrafts, setTicketDrafts] = useState({});        // ticket id → reply being written
   const [ticketBusy, setTicketBusy] = useState(null);          // ticket id being replied to
   const [adminUsers, setAdminUsers] = useState([]);
@@ -1378,12 +1377,20 @@ export default function App() {
             ? <span className="badge avail" style={{ marginLeft: 4 }}>closed</span>
             : t.replied_at
               ? <span className="badge" style={{ marginLeft: 4 }}>answered</span>
-              : <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>NEW</span>}
+              : <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>{replies.some(r => r.from_customer) ? "NEW REPLY" : "NEW"}</span>}
         </div>
         {showEmail && <div style={{ color: "#0f172a", overflowWrap: "anywhere" }}>From: <strong>{t.email}</strong>{t.user_id ? "" : " (no account)"}</div>}
         <div style={{ color: "#475569", whiteSpace: "pre-wrap", marginTop: 2 }}>{t.body}</div>
         <div style={{ color: "#64748b" }}>{new Date(t.created_at).toLocaleString()}</div>
-        {replies.map(r => (
+        {replies.map(r => r.from_customer ? (
+          // The person's emailed answer (support-inbound-email, migration 046).
+          <div key={r.id} style={{ marginTop: 8, padding: "6px 10px", borderLeft: "3px solid #64748b", background: "#f1f5f9", borderRadius: 6 }}>
+            <div style={{ fontSize: "0.8125rem", color: "#334155", fontWeight: 600 }}>
+              {r.from_email || t.email} replied · {new Date(r.created_at).toLocaleString()}
+            </div>
+            <div style={{ color: "#0f172a", whiteSpace: "pre-wrap" }}>{r.body}</div>
+          </div>
+        ) : (
           <div key={r.id} style={{ marginTop: 8, padding: "6px 10px", borderLeft: "3px solid #db6b33", background: "#fdf1e9", borderRadius: 6 }}>
             <div style={{ fontSize: "0.8125rem", color: "#7a3410", fontWeight: 600 }}>
               Reply from {r.admin_email || "WeeSubby"} · {new Date(r.created_at).toLocaleString()}
@@ -3801,16 +3808,37 @@ function avatarInitials(name) {
             )}
             </AdminSection>
 
+            {/* Support inbox: every new, unanswered ticket. Answered ones move under the person's email in Users. */}
+            <AdminSection
+              id="support"
+              title="Support"
+              summary={(() => {
+                const n = supportTickets.filter(t => t.status === "open" && !t.replied_at).length;
+                return n ? `${n} new` : "No new requests";
+              })()}
+              defaultOpen
+            >
+            {() => {
+              const newTickets = supportTickets.filter(t => t.status === "open" && !t.replied_at);
+              return newTickets.length === 0 ? (
+                <div style={{ color: "#64748b", padding: 12 }}>No new support requests. Answered tickets are under each person's email in Users.</div>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {newTickets.map(t => renderTicketCard(t, { showEmail: true }))}
+                </div>
+              );
+            }}
+            </AdminSection>
+
             <AdminSection
               id="users"
               title="Users"
-              summary={`${adminUsers.length} total · ${adminUsers.filter(u => u.contractor_id).length} pros · ${adminUsers.filter(u => !u.contractor_id).length} customers · ${supportTickets.filter(t => t.status === "open" && !t.replied_at).length} new support`}
+              summary={`${adminUsers.length} total · ${adminUsers.filter(u => u.contractor_id).length} pros · ${adminUsers.filter(u => !u.contractor_id).length} customers`}
               defaultOpen
             >
             {() => {
               // Everyone with an account, plus anyone without one whose ticket has been
               // answered (until then their ticket waits in the Support inbox).
-              const newTickets = supportTickets.filter(t => t.status === "open" && !t.replied_at);
               const known = new Set(adminUsers.map(u => (u.email || "").toLowerCase()));
               const guests = [...new Set(supportTickets.filter(t => !t.user_id && t.replied_at).map(t => (t.email || "").toLowerCase()))]
                 .filter(e => e && !known.has(e))
@@ -3838,29 +3866,6 @@ function avatarInitials(name) {
                   />
                   {!q && (
                     <>
-                    <button
-                      className={adminSupportOpen ? "btn btn-gold btn-sm" : "btn btn-outline btn-sm"}
-                      onClick={() => setAdminSupportOpen(v => !v)}
-                      aria-expanded={adminSupportOpen}
-                      style={{ width: "100%", justifyContent: "space-between", display: "flex", marginBottom: 10 }}
-                    >
-                      <span>
-                        Support
-                        {newTickets.length > 0 && <span className="badge" style={{ marginLeft: 8, background: "#ffedd5", color: "#9a3412" }}>{newTickets.length} new</span>}
-                      </span>
-                      <span>{adminSupportOpen ? "▴" : "▾"}</span>
-                    </button>
-                    {adminSupportOpen && (
-                      <div style={{ marginBottom: 12 }}>
-                        {newTickets.length === 0 ? (
-                          <div style={{ color: "#64748b", padding: "4px 2px 8px", fontSize: "0.9375rem" }}>No new support requests. Answered tickets are under each person's email.</div>
-                        ) : (
-                          <div style={{ display: "grid", gap: 8 }}>
-                            {newTickets.map(t => renderTicketCard(t, { showEmail: true }))}
-                          </div>
-                        )}
-                      </div>
-                    )}
                     <button
                       className="btn btn-outline btn-sm"
                       onClick={() => { setAdminShowAllUsers(v => !v); setAdminUserOpen(null); }}

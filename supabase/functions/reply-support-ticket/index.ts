@@ -58,7 +58,12 @@ Deno.serve(async (req) => {
     const from   = weesubbyFrom(Deno.env.get("MAIL_FROM"));
     if (!apiKey || !from) return json({ error: "Email isn't set up (RESEND_API_KEY / MAIL_FROM)." }, 500);
 
-    const subject = `Re: ${ticket.subject}`;
+    // Answers to this email come back into WeeSubby (support-inbound-email) when
+    // INBOUND_EMAIL_DOMAIN is set: the reply-to address carries the ticket id.
+    // Without it, answers go to the support inbox as before.
+    const inboundDomain = (Deno.env.get("INBOUND_EMAIL_DOMAIN") || "").trim().replace(/^@/, "");
+    const replyTo = inboundDomain ? `WeeSubby Support <ticket-${ticket.id}@${inboundDomain}>` : SUPPORT_EMAIL;
+    const subject = `Re: ${ticket.subject} [Ticket #${ticket.id}]`;
     const html = `
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -89,7 +94,7 @@ Deno.serve(async (req) => {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [ticket.email], subject, html, text, reply_to: SUPPORT_EMAIL }),
+      body: JSON.stringify({ from, to: [ticket.email], subject, html, text, reply_to: replyTo }),
     });
     if (!res.ok) {
       console.error("reply email failed:", res.status, await res.text());
