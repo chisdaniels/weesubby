@@ -53,7 +53,7 @@ function signedIn(userId) {
       await P.logIn({ appUserID: userId });
       configuredFor = userId;
     }
-    return P;
+    return { P }; // wrapped: the plugin is a Proxy that answers "then" (see plugin())
   });
 }
 
@@ -77,7 +77,20 @@ export async function syncPurchasesUser(userId) {
 // { monthly: { pkg, price: "$49.99" }, yearly: { pkg, price: "$399.99" } }.
 // Either can be null if it isn't set up in App Store Connect / RevenueCat yet.
 export async function loadAppleProOffer(userId) {
-  const P = await signedIn(userId);
+  // Never leave the Pricing page waiting forever: give up after 20 seconds with a reason.
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Timed out waiting for the App Store prices.")), 20000);
+  });
+  try {
+    return await Promise.race([readOffer(userId), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readOffer(userId) {
+  const { P } = await signedIn(userId);
   const { current, all: offerings } = await P.getOfferings();
   if (!current) {
     const names = Object.keys(offerings || {});
@@ -103,7 +116,7 @@ const cancelled = err => err?.userCancelled === true || String(err?.code) === "1
 // Shows Apple's purchase sheet. Returns "purchased" or "cancelled"; throws on errors.
 export async function buyApplePro(userId, pkg) {
   if (!userId) throw new Error("Sign in to subscribe.");
-  const P = await signedIn(userId);
+  const { P } = await signedIn(userId);
   try {
     await P.purchasePackage({ aPackage: pkg });
     return "purchased";
@@ -117,7 +130,7 @@ export async function buyApplePro(userId, pkg) {
 // Apple ID. Returns true if an active subscription was found.
 export async function restoreApplePurchases(userId) {
   if (!userId) throw new Error("Sign in to restore purchases.");
-  const P = await signedIn(userId);
+  const { P } = await signedIn(userId);
   const { customerInfo } = await P.restorePurchases();
   return Object.keys(customerInfo?.entitlements?.active || {}).length > 0;
 }
