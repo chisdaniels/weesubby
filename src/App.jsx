@@ -2017,6 +2017,25 @@ function avatarInitials(name) {
           <>
             {heading(`JOBS WORKED (${worked.length})`)}
             {worked.length ? <div style={{ display: "grid", gap: 6 }}>{worked.map(j => jobCard(j, ""))}</div> : none("No jobs accepted.")}
+
+            {heading(`REVIEWS (${(reviews[pro.id] || []).length})`)}
+            {(reviews[pro.id] || []).length ? (
+              <div style={{ display: "grid", gap: 6 }}>
+                {(reviews[pro.id] || []).slice().reverse().map(r => (
+                  <div key={r.id} style={box}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 600, color: "#0f172a" }}>{r.author}</span>
+                      <span style={{ color: "#b04a17" }} aria-label={`${r.stars} stars`}>{"★".repeat(r.stars)}</span>
+                    </div>
+                    <div style={{ color: "#475569" }}>{r.text}</div>
+                    {r.created_at && <div style={{ color: "#64748b" }}>{when(r.created_at)}</div>}
+                    <div style={row}>
+                      <button className="btn btn-outline btn-sm" onClick={() => adminDeleteReview(r)} style={danger}>Delete review</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : none("No reviews.")}
           </>
         )}
 
