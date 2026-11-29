@@ -1172,7 +1172,8 @@ export default function App() {
   async function submitComplete(e) {
     e.preventDefault();
     if (!completeModal || !user) return;
-    if (!completeInput.reviewText.trim()) {
+    const alreadyReviewed = myReviewedJobIds.has(completeModal.id);
+    if (!alreadyReviewed && !completeInput.reviewText.trim()) {
       notify("Please share a quick review before submitting.");
       return;
     }
@@ -1188,22 +1189,23 @@ export default function App() {
         .eq("id", completeModal.id);
       if (jobErr) throw new Error("Couldn't mark complete: " + jobErr.message);
 
-      const author = completeModal.homeowner_name?.trim() || user.email;
-      const { error: revErr } = await supabase.from("reviews").insert({
-        contractor_id: completeModal.accepter.id,
-        job_id:        completeModal.id,
-        user_id:       user.id,
-        author,
-        stars:         completeInput.rating,
-        text:          completeInput.reviewText.trim(),
-      });
-      if (revErr) throw new Error("Couldn't post review: " + revErr.message);
-
-      setMyReviewedJobIds(prev => new Set(prev).add(completeModal.id));
+      if (!alreadyReviewed) {
+        const author = completeModal.homeowner_name?.trim() || user.email;
+        const { error: revErr } = await supabase.from("reviews").insert({
+          contractor_id: completeModal.accepter.id,
+          job_id:        completeModal.id,
+          user_id:       user.id,
+          author,
+          stars:         completeInput.rating,
+          text:          completeInput.reviewText.trim(),
+        });
+        if (revErr) throw new Error("Couldn't post review: " + revErr.message);
+        setMyReviewedJobIds(prev => new Set(prev).add(completeModal.id));
+      }
       setCompleteModal(null);
       await loadJobs();
       await loadContractors();
-      notify("Job marked complete and review posted. Thanks!");
+      notify(alreadyReviewed ? "Job marked complete. Thanks!" : "Job marked complete and review posted. Thanks!");
     } catch (err) {
       notify(err.message);
     } finally {
@@ -1243,30 +1245,16 @@ export default function App() {
 
   async function reopenJob(job) {
     if (!user) return;
-    if (!confirm("Reopen this job? Your review will be removed and the contractor stays assigned. You can Mark Complete again later.")) return;
-    // Wipe the review we auto-posted at completion (if any) so the unique
-    // (job_id, contractor_id) index doesn't block a future Mark Complete.
-    if (job.accepter?.id) {
-      const { error: rErr } = await supabase.from("reviews")
-        .delete()
-        .eq("job_id", job.id)
-        .eq("user_id", user.id);
-      if (rErr) console.error("delete review failed:", rErr);
-    }
+    if (!confirm("Reopen this job? The contractor stays assigned and your review stays on their profile. You can Mark Complete again later.")) return;
+    // The review is kept: only admins can remove reviews (migration 045).
     const { error } = await supabase.from("jobs").update({
       completed_at: null,
       completion_rating: null,
       completion_comment: null,
     }).eq("id", job.id);
     if (error) { notify("Reopen failed: " + error.message); return; }
-    setMyReviewedJobIds(prev => {
-      const next = new Set(prev);
-      next.delete(job.id);
-      return next;
-    });
     await loadJobs();
-    await loadContractors();
-    notify("Job reopened. Review was removed.");
+    notify("Job reopened. Your review stays on their profile.");
   }
 
   function openReleaseModal(job) {
@@ -2017,6 +2005,25 @@ function avatarInitials(name) {
           <>
             {heading(`JOBS WORKED (${worked.length})`)}
             {worked.length ? <div style={{ display: "grid", gap: 6 }}>{worked.map(j => jobCard(j, ""))}</div> : none("No jobs accepted.")}
+
+            {heading(`REVIEWS (${(reviews[pro.id] || []).length})`)}
+            {(reviews[pro.id] || []).length ? (
+              <div style={{ display: "grid", gap: 6 }}>
+                {(reviews[pro.id] || []).slice().reverse().map(r => (
+                  <div key={r.id} style={box}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 600, color: "#0f172a" }}>{r.author}</span>
+                      <span style={{ color: "#b04a17" }} aria-label={`${r.stars} stars`}>{"★".repeat(r.stars)}</span>
+                    </div>
+                    <div style={{ color: "#475569" }}>{r.text}</div>
+                    {r.created_at && <div style={{ color: "#64748b" }}>{when(r.created_at)}</div>}
+                    <div style={row}>
+                      <button className="btn btn-outline btn-sm" onClick={() => adminDeleteReview(r)} style={danger}>Delete review</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : none("No reviews.")}
           </>
         )}
 
@@ -3150,7 +3157,7 @@ function avatarInitials(name) {
                               </div>
                             )}
                           </div>
-                          {j.status === "completed" || myReviewedJobIds.has(j.id) ? (
+                          {j.status === "completed" ? (
                             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                               <span className="badge avail">✓ Completed</span>
                               <button className="btn btn-outline btn-sm" onClick={() => reopenJob(j)}>
@@ -4073,11 +4080,6 @@ function avatarInitials(name) {
                         </span>
                       </div>
                       <p style={{ color: "#475569", fontSize: "0.9375rem", lineHeight: 1.5 }}>{r.text}</p>
-                      {isAdmin && (
-                        <button className="btn btn-outline btn-sm" style={{ marginTop: 8, color: "#b91c1c" }} onClick={() => adminDeleteReview(r)}>
-                          Delete review (admin)
-                        </button>
-                      )}
                     </div>
                   ))}
                 </div>
@@ -4935,6 +4937,11 @@ function avatarInitials(name) {
                   ))}
                 </div>
               </fieldset>
+              {myReviewedJobIds.has(completeModal.id) ? (
+                <div style={{ fontSize: "0.875rem", color: "#475569", background: "#f8fafc", borderRadius: 8, padding: "8px 10px" }}>
+                  Your review from before stays on the contractor's profile.
+                </div>
+              ) : (
               <div>
                 <label htmlFor="cm-review" style={{ fontSize: "0.9375rem", color: "#334155", marginBottom: 6, display: "block" }}>Public review *</label>
                 <textarea
@@ -4947,6 +4954,7 @@ function avatarInitials(name) {
                 />
                 <div style={{ fontSize: "0.8125rem", color: "#64748b", marginTop: 4 }}>Shown on the contractor's profile.</div>
               </div>
+              )}
               <div>
                 <label htmlFor="cm-comment" style={{ fontSize: "0.9375rem", color: "#334155", marginBottom: 6, display: "block" }}>Private note to WeeSubby (optional)</label>
                 <textarea
@@ -4958,7 +4966,7 @@ function avatarInitials(name) {
                 />
               </div>
               <button type="submit" className="btn btn-gold" disabled={completeBusy}>
-                {completeBusy ? "Submitting..." : "Complete & Post Review"}
+                {completeBusy ? "Submitting..." : myReviewedJobIds.has(completeModal.id) ? "Mark Complete" : "Complete & Post Review"}
               </button>
             </form>
           </div>
