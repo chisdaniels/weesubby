@@ -336,6 +336,7 @@ export default function App() {
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminUserSearch, setAdminUserSearch] = useState("");
   const [adminUserRole, setAdminUserRole] = useState("");
+  const [adminUserOpen, setAdminUserOpen] = useState(null); // user id whose full account is shown
   const [myContractor, setMyContractor] = useState(null);
   const [profileModal, setProfileModal] = useState(false);
   const [profileForm, setProfileForm] = useState({
@@ -1806,6 +1807,116 @@ function avatarInitials(name) {
     const pro = u.contractor_id ? contractors.find(c => c.id === u.contractor_id) : null;
     return !pro?.deactivated_at;
   }
+  // Admin → Users → View account: everything tied to one login in one place.
+  function renderAdminAccount(u, pro) {
+    const heading = text => (
+      <div style={{ fontSize: "0.8125rem", fontWeight: 700, letterSpacing: 1, color: "#b04a17", margin: "14px 0 6px" }}>{text}</div>
+    );
+    const none = text => <div style={{ color: "#64748b", fontSize: "0.875rem" }}>{text}</div>;
+    const box = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", fontSize: "0.875rem" };
+    const when = d => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+    const jobStatus = j => j.deleted_at ? "Removed" : j.status === "completed" ? "Completed" : j.accepted_by ? "Accepted" : "Open";
+    const email = (u.email || "").toLowerCase();
+
+    const posted = jobs.filter(j => j.posted_by === u.id);
+    const worked = jobs.filter(j => j.accepted_by === u.id);
+    const tickets = supportTickets.filter(t => t.user_id === u.id || (email && (t.email || "").toLowerCase() === email));
+    const postedIds = new Set(posted.map(j => j.id));
+    const releases = jobReleases.filter(r => r.contractor_user_id === u.id || postedIds.has(r.job_id));
+    const jobRow = (j, extra) => (
+      <div key={j.id} style={box}>
+        <div style={{ fontWeight: 600, color: "#0f172a" }}>
+          {j.title} <span className="badge" style={{ marginLeft: 4 }}>{jobStatus(j)}</span>
+        </div>
+        <div style={{ color: "#475569" }}>
+          {j.trade} · {j.location}{j.budget != null ? ` · $${Number(j.budget).toLocaleString()}` : ""} · posted {when(j.created_at)}
+          {extra}
+        </div>
+      </div>
+    );
+
+    return (
+      <div style={{ marginTop: 10, padding: 12, background: "#f1f5f9", borderRadius: 8 }}>
+        {heading("ACCOUNT")}
+        <div style={{ ...box, lineHeight: 1.6 }}>
+          <div><strong>Email:</strong> {u.email}{u.confirmed ? "" : " (not confirmed)"}</div>
+          <div><strong>Type:</strong> {pro ? "Pro (contractor)" : "Customer"}{u.is_admin ? " · Admin" : ""}</div>
+          <div><strong>Joined:</strong> {when(u.created_at)} · <strong>Last sign-in:</strong> {u.last_sign_in_at ? when(u.last_sign_in_at) : "never"}</div>
+        </div>
+
+        {pro && (
+          <>
+            {heading("CONTRACTOR & VERIFICATION")}
+            <div style={{ ...box, lineHeight: 1.6 }}>
+              <div><strong>Business:</strong> {pro.name}{pro.location ? ` · ${pro.location}` : ""}</div>
+              <div><strong>Services:</strong> {contractorTrades(pro).join(", ") || "none"}</div>
+              <div>
+                <strong>Plan:</strong> {pro.plan === "pro" ? "WeeSubby Pro" : "Free"}
+                {" · "}<strong>Rating:</strong> {pro.reviews_count ? `${pro.rating} (${pro.reviews_count} review${pro.reviews_count === 1 ? "" : "s"})` : "no reviews"}
+              </div>
+              <div>
+                <strong>Status:</strong>{" "}
+                {pro.deactivated_at ? `Deactivated ${when(pro.deactivated_at)}`
+                  : pro.denied_at ? `Denied ${when(pro.denied_at)}${pro.denial_reason ? ` (${pro.denial_reason})` : ""}`
+                  : pro.verified ? "Verified"
+                  : hasCredentialsOnFile(pro) ? "Waiting for verification"
+                  : "No documents uploaded"}
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <CredentialList contractor={pro} reqMap={tradeReqMap} showDocs showNotes />
+              </div>
+            </div>
+          </>
+        )}
+
+        {heading(`JOBS POSTED (${posted.length})`)}
+        {posted.length ? <div style={{ display: "grid", gap: 6 }}>{posted.map(j => jobRow(j, j.accepted_by ? ` · accepted by ${contractors.find(c => c.user_id === j.accepted_by)?.name || "a pro"}` : ""))}</div> : none("No jobs posted.")}
+
+        {pro && (
+          <>
+            {heading(`JOBS WORKED (${worked.length})`)}
+            {worked.length ? <div style={{ display: "grid", gap: 6 }}>{worked.map(j => jobRow(j, j.homeowner_name ? ` · for ${j.homeowner_name}` : ""))}</div> : none("No jobs accepted.")}
+          </>
+        )}
+
+        {heading(`SUPPORT TICKETS (${tickets.length})`)}
+        {tickets.length ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            {tickets.map(t => (
+              <div key={t.id} style={box}>
+                <div style={{ fontWeight: 600, color: "#0f172a" }}>
+                  {t.subject} <span className="badge" style={{ marginLeft: 4 }}>{t.status === "open" ? "Open" : "Closed"}</span>
+                </div>
+                <div style={{ color: "#475569", whiteSpace: "pre-wrap" }}>{t.body}</div>
+                <div style={{ color: "#64748b" }}>{when(t.created_at)}</div>
+              </div>
+            ))}
+          </div>
+        ) : none("No support tickets.")}
+
+        {heading(`JOB RELEASES (${releases.length})`)}
+        {releases.length ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            {releases.map(r => {
+              const job = jobs.find(j => j.id === r.job_id);
+              const by = contractors.find(c => c.id === r.contractor_row_id);
+              return (
+                <div key={r.id} style={box}>
+                  <div style={{ fontWeight: 600, color: "#0f172a" }}>
+                    {r.contractor_user_id === u.id ? "Released" : `${by?.name || "A pro"} released`}: {job?.title || "(job removed)"}
+                  </div>
+                  <div style={{ color: "#dc2626" }}>Reason: {r.reason}</div>
+                  {r.notes && <div style={{ color: "#475569" }}>Notes: {r.notes}</div>}
+                  <div style={{ color: "#64748b" }}>{when(r.created_at)}</div>
+                </div>
+              );
+            })}
+          </div>
+        ) : none("No job releases.")}
+      </div>
+    );
+  }
+
   function isActiveJob(j) {
     return !j.deleted_at && j.status !== "completed";
   }
@@ -3633,7 +3744,7 @@ function avatarInitials(name) {
                     <input
                       id="admin-user-search"
                       type="search"
-                      placeholder="Search by name or email"
+                      placeholder="Search by email or name"
                       value={adminUserSearch}
                       onChange={e => setAdminUserSearch(e.target.value)}
                       style={{ flex: 1, minWidth: 200 }}
@@ -3675,6 +3786,13 @@ function avatarInitials(name) {
                               {" · "}last sign-in {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleDateString() : "never"}
                               </span>
                               <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                <button
+                                  className={adminUserOpen === u.id ? "btn btn-gold btn-sm" : "btn btn-outline btn-sm"}
+                                  onClick={() => setAdminUserOpen(adminUserOpen === u.id ? null : u.id)}
+                                  aria-expanded={adminUserOpen === u.id}
+                                >
+                                  {adminUserOpen === u.id ? "Hide account" : "View account"}
+                                </button>
                                 {!u.is_admin && (
                                   <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(u.id)}>Message</button>
                                 )}
@@ -3685,6 +3803,7 @@ function avatarInitials(name) {
                                 )}
                               </span>
                             </div>
+                            {adminUserOpen === u.id && renderAdminAccount(u, pro)}
                           </div>
                         );
                       })}
