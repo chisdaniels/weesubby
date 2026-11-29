@@ -4092,11 +4092,6 @@ function avatarInitials(name) {
                         </span>
                       </div>
                       <p style={{ color: "#475569", fontSize: "0.9375rem", lineHeight: 1.5 }}>{r.text}</p>
-                      {isAdmin && (
-                        <button className="btn btn-outline btn-sm" style={{ marginTop: 8, color: "#b91c1c" }} onClick={() => adminDeleteReview(r)}>
-                          Delete review (admin)
-                        </button>
-                      )}
                     </div>
                   ))}
                 </div>
