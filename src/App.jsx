@@ -5,7 +5,7 @@ import { ServiceFilter, ServicePicker, ServiceSelect, serviceFilterMatches } fro
 import { AdminSection, byStatus } from "./AdminSection";
 import { isNativeApp } from "./platform";
 import { enableNativePush, nativePushPermission, onNativePushTap, removeNativePushToken } from "./nativePush";
-import { APPLE_MANAGE_SUBSCRIPTIONS_URL, buyApplePro, loadAppleProOffer, restoreApplePurchases, syncPurchasesUser } from "./nativePurchases";
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL, buyApplePro, loadAppleProOffer, purchasesErrorText, restoreApplePurchases, syncPurchasesUser } from "./nativePurchases";
 import AdminServices from "./AdminServices";
 import { CredentialList, CredentialReviewPanel, DocLink, VerifiedCredentialBadges, VerifiedCredentialsSummary, VERIFIED_PRO_MEANING } from "./credentials";
 import {
@@ -397,8 +397,8 @@ export default function App() {
     let stale = false;
     setAppleOffer(null);
     loadAppleProOffer(user?.id ?? null)
-      .then(offer => { if (!stale) setAppleOffer(offer.monthly || offer.yearly ? offer : "error"); })
-      .catch(err => { console.error("Apple prices load failed:", err); if (!stale) setAppleOffer("error"); });
+      .then(offer => { if (!stale) setAppleOffer(offer.monthly || offer.yearly ? offer : { error: offer.reason }); })
+      .catch(err => { console.error("Apple prices load failed:", err); if (!stale) setAppleOffer({ error: purchasesErrorText(err) }); });
     return () => { stale = true; };
   }, [showApplePrices, user?.id]);
 
@@ -3149,8 +3149,11 @@ function avatarInitials(name) {
                       <div style={{ display: "grid", gap: 8 }}>
                         {appleOffer === null ? (
                           <div style={{ fontSize: "0.9375rem", color: "#64748b" }}>Loading prices...</div>
-                        ) : appleOffer === "error" ? (
-                          <div style={{ fontSize: "0.9375rem", color: "#64748b" }}>Pro isn't available to buy right now. Please try again later.</div>
+                        ) : appleOffer.error !== undefined ? (
+                          <div style={{ fontSize: "0.9375rem", color: "#64748b" }}>
+                            Pro isn't available to buy right now. Please try again later.
+                            {appleOffer.error && <div style={{ fontSize: "0.75rem", marginTop: 6, color: "#94a3b8", wordBreak: "break-word" }}>Details: {appleOffer.error}</div>}
+                          </div>
                         ) : (
                           <>
                             {appleOffer.monthly && (
@@ -3196,9 +3199,13 @@ function avatarInitials(name) {
                         className={p.highlight ? "btn btn-gold" : "btn btn-outline"}
                         onClick={() => { setAuthIntent(p.key === "customer" ? "customer" : "pro"); setAuthMode("signup"); setAuthError(null); setAuthModal(true); }}
                       >
-                        {p.key === "customer" ? "Join Free" : "Join as a Pro"}
+                        {p.key === "pro" ? "Join as a Pro" : "Join Free"}
                       </button>
                     ) : null}
+                    {/* iPhone app, signed out: why Apple's prices didn't load (troubleshooting). */}
+                    {p.key === "pro" && !user && isNativeApp && appleOffer?.error && (
+                      <div style={{ fontSize: "0.75rem", marginTop: 8, color: "#94a3b8", wordBreak: "break-word" }}>Prices unavailable: {appleOffer.error}</div>
+                    )}
                   </div>
                 );
               })}
