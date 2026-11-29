@@ -336,6 +336,9 @@ export default function App() {
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminUserSearch, setAdminUserSearch] = useState("");
   const [adminUserRole, setAdminUserRole] = useState("");
+  const [adminUserOpen, setAdminUserOpen] = useState(null); // user id whose full account is shown
+  // Admin page view: the main admin list, or Services & Categories / Admin Team (opened from My Account).
+  const [adminView, setAdminView] = useState("main");
   const [myContractor, setMyContractor] = useState(null);
   const [profileModal, setProfileModal] = useState(false);
   const [profileForm, setProfileForm] = useState({
@@ -365,6 +368,8 @@ export default function App() {
   const isContractor = !!myContractor;
   const isCustomer   = isSignedIn;
   const isPro        = myContractor?.plan === "pro";
+  // The owner admin is the only one who can remove admins (migration 043).
+  const amOwner      = !!user && adminList.some(a => a.user_id === user.id && a.is_owner);
 
   // A cancelled Pro plan stays active until its paid period ends; show when,
   // and whether it's managed through the website (Stripe) or Apple.
@@ -1511,9 +1516,14 @@ export default function App() {
   }
 
   async function adminRemoveAdmin(row) {
-    if (row.user_id === user.id) { notify("You can't remove yourself."); return; }
-    const { error } = await supabase.from("admins").delete().eq("user_id", row.user_id);
+    if (!amOwner) { notify("Only the owner can remove admins."); return; }
+    if (row.is_owner) { notify("The owner can't be removed."); return; }
+    if (!confirm(`Remove ${row.email} as an admin?`)) return;
+    // .select() returns the deleted rows, so a delete the database refused
+    // (not the owner) shows up as zero rows instead of a silent success.
+    const { data, error } = await supabase.from("admins").delete().eq("user_id", row.user_id).select("user_id");
     if (error) { notify("Remove failed: " + error.message); return; }
+    if (!data?.length) { notify("Remove failed: only the owner can remove admins."); return; }
     setAdminList(prev => prev.filter(a => a.user_id !== row.user_id));
     notify(`Removed ${row.email}.`);
   }
@@ -1806,6 +1816,116 @@ function avatarInitials(name) {
     const pro = u.contractor_id ? contractors.find(c => c.id === u.contractor_id) : null;
     return !pro?.deactivated_at;
   }
+  // Admin → Users → View account: everything tied to one login in one place.
+  function renderAdminAccount(u, pro) {
+    const heading = text => (
+      <div style={{ fontSize: "0.8125rem", fontWeight: 700, letterSpacing: 1, color: "#b04a17", margin: "14px 0 6px" }}>{text}</div>
+    );
+    const none = text => <div style={{ color: "#64748b", fontSize: "0.875rem" }}>{text}</div>;
+    const box = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", fontSize: "0.875rem" };
+    const when = d => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+    const jobStatus = j => j.deleted_at ? "Removed" : j.status === "completed" ? "Completed" : j.accepted_by ? "Accepted" : "Open";
+    const email = (u.email || "").toLowerCase();
+
+    const posted = jobs.filter(j => j.posted_by === u.id);
+    const worked = jobs.filter(j => j.accepted_by === u.id);
+    const tickets = supportTickets.filter(t => t.user_id === u.id || (email && (t.email || "").toLowerCase() === email));
+    const postedIds = new Set(posted.map(j => j.id));
+    const releases = jobReleases.filter(r => r.contractor_user_id === u.id || postedIds.has(r.job_id));
+    const jobRow = (j, extra) => (
+      <div key={j.id} style={box}>
+        <div style={{ fontWeight: 600, color: "#0f172a" }}>
+          {j.title} <span className="badge" style={{ marginLeft: 4 }}>{jobStatus(j)}</span>
+        </div>
+        <div style={{ color: "#475569" }}>
+          {j.trade} · {j.location}{j.budget != null ? ` · $${Number(j.budget).toLocaleString()}` : ""} · posted {when(j.created_at)}
+          {extra}
+        </div>
+      </div>
+    );
+
+    return (
+      <div style={{ marginTop: 10, padding: 12, background: "#f1f5f9", borderRadius: 8 }}>
+        {heading("ACCOUNT")}
+        <div style={{ ...box, lineHeight: 1.6 }}>
+          <div><strong>Email:</strong> {u.email}{u.confirmed ? "" : " (not confirmed)"}</div>
+          <div><strong>Type:</strong> {pro ? "Pro (contractor)" : "Customer"}{u.is_admin ? " · Admin" : ""}</div>
+          <div><strong>Joined:</strong> {when(u.created_at)} · <strong>Last sign-in:</strong> {u.last_sign_in_at ? when(u.last_sign_in_at) : "never"}</div>
+        </div>
+
+        {pro && (
+          <>
+            {heading("CONTRACTOR & VERIFICATION")}
+            <div style={{ ...box, lineHeight: 1.6 }}>
+              <div><strong>Business:</strong> {pro.name}{pro.location ? ` · ${pro.location}` : ""}</div>
+              <div><strong>Services:</strong> {contractorTrades(pro).join(", ") || "none"}</div>
+              <div>
+                <strong>Plan:</strong> {pro.plan === "pro" ? "WeeSubby Pro" : "Free"}
+                {" · "}<strong>Rating:</strong> {pro.reviews_count ? `${pro.rating} (${pro.reviews_count} review${pro.reviews_count === 1 ? "" : "s"})` : "no reviews"}
+              </div>
+              <div>
+                <strong>Status:</strong>{" "}
+                {pro.deactivated_at ? `Deactivated ${when(pro.deactivated_at)}`
+                  : pro.denied_at ? `Denied ${when(pro.denied_at)}${pro.denial_reason ? ` (${pro.denial_reason})` : ""}`
+                  : pro.verified ? "Verified"
+                  : hasCredentialsOnFile(pro) ? "Waiting for verification"
+                  : "No documents uploaded"}
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <CredentialList contractor={pro} reqMap={tradeReqMap} showDocs showNotes />
+              </div>
+            </div>
+          </>
+        )}
+
+        {heading(`JOBS POSTED (${posted.length})`)}
+        {posted.length ? <div style={{ display: "grid", gap: 6 }}>{posted.map(j => jobRow(j, j.accepted_by ? ` · accepted by ${contractors.find(c => c.user_id === j.accepted_by)?.name || "a pro"}` : ""))}</div> : none("No jobs posted.")}
+
+        {pro && (
+          <>
+            {heading(`JOBS WORKED (${worked.length})`)}
+            {worked.length ? <div style={{ display: "grid", gap: 6 }}>{worked.map(j => jobRow(j, j.homeowner_name ? ` · for ${j.homeowner_name}` : ""))}</div> : none("No jobs accepted.")}
+          </>
+        )}
+
+        {heading(`SUPPORT TICKETS (${tickets.length})`)}
+        {tickets.length ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            {tickets.map(t => (
+              <div key={t.id} style={box}>
+                <div style={{ fontWeight: 600, color: "#0f172a" }}>
+                  {t.subject} <span className="badge" style={{ marginLeft: 4 }}>{t.status === "open" ? "Open" : "Closed"}</span>
+                </div>
+                <div style={{ color: "#475569", whiteSpace: "pre-wrap" }}>{t.body}</div>
+                <div style={{ color: "#64748b" }}>{when(t.created_at)}</div>
+              </div>
+            ))}
+          </div>
+        ) : none("No support tickets.")}
+
+        {heading(`JOB RELEASES (${releases.length})`)}
+        {releases.length ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            {releases.map(r => {
+              const job = jobs.find(j => j.id === r.job_id);
+              const by = contractors.find(c => c.id === r.contractor_row_id);
+              return (
+                <div key={r.id} style={box}>
+                  <div style={{ fontWeight: 600, color: "#0f172a" }}>
+                    {r.contractor_user_id === u.id ? "Released" : `${by?.name || "A pro"} released`}: {job?.title || "(job removed)"}
+                  </div>
+                  <div style={{ color: "#dc2626" }}>Reason: {r.reason}</div>
+                  {r.notes && <div style={{ color: "#475569" }}>Notes: {r.notes}</div>}
+                  <div style={{ color: "#64748b" }}>{when(r.created_at)}</div>
+                </div>
+              );
+            })}
+          </div>
+        ) : none("No job releases.")}
+      </div>
+    );
+  }
+
   function isActiveJob(j) {
     return !j.deleted_at && j.status !== "completed";
   }
@@ -2344,6 +2464,24 @@ function avatarInitials(name) {
                       >
                         Sign Out
                       </button>
+                      {isAdmin && (
+                        <>
+                          <button
+                            className="user-menu-item"
+                            role="menuitem"
+                            onClick={() => { setAdminView("services"); setTab("admin"); setUserMenuOpen(false); }}
+                          >
+                            🛠 Services &amp; Categories
+                          </button>
+                          <button
+                            className="user-menu-item"
+                            role="menuitem"
+                            onClick={() => { setAdminView("team"); setTab("admin"); setUserMenuOpen(false); }}
+                          >
+                            🛡 Admin Team
+                          </button>
+                        </>
+                      )}
                       <button
                         className="user-menu-item"
                         role="menuitem"
@@ -2482,7 +2620,7 @@ function avatarInitials(name) {
           {isAdmin && (
             <button
               className={`toolbar-btn ${tab === "admin" ? "active" : ""}`}
-              onClick={() => setTab("admin")}
+              onClick={() => { setAdminView("main"); setTab("admin"); }}
               aria-current={tab === "admin" ? "page" : undefined}
             >
               Admin
@@ -3413,10 +3551,80 @@ function avatarInitials(name) {
         )}
 
         {/* ADMIN TAB */}
-        {tab === "admin" && isAdmin && (
+        {tab === "admin" && isAdmin && adminView !== "main" && (
+          <section aria-labelledby="admin-sub-heading">
+            <button className="btn btn-outline btn-sm" onClick={() => setAdminView("main")} style={{ marginBottom: 12 }}>← Back to Admin</button>
+            <h1 id="admin-sub-heading" style={{ fontSize: "1.875rem", fontFamily: "'Inter', 'DM Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.01em", color: "#1f2430", marginBottom: 16 }}>
+              {adminView === "services" ? "SERVICES & CATEGORIES" : "ADMIN TEAM"}
+            </h1>
+            {adminView === "services" && (
+            <AdminSection
+              id="services"
+              title="Services & Categories"
+              summary={`${catalog.list.filter(s => s.is_active).length} active · ${catalog.list.filter(s => !s.is_active).length} inactive`}
+              counts={{ active: catalog.list.filter(s => s.is_active).length, inactive: catalog.list.filter(s => !s.is_active).length }}
+              hint="Inactive services are hidden from new profiles and jobs."
+              defaultOpen
+            >
+            {filter => (
+            <AdminServices
+              statusFilter={filter}
+              catalog={catalog}
+              rules={catalogRaw.rules}
+              contractors={contractors}
+              jobs={jobs}
+              adminList={adminList}
+              user={user}
+              notify={notify}
+              reload={loadCatalog}
+            />
+            )}
+            </AdminSection>
+            )}
+            {adminView === "team" && (
+            <AdminSection id="team" title="Admin Team" defaultOpen summary={`${adminList.length} admin${adminList.length === 1 ? "" : "s"}${adminInvites.length ? ` · ${adminInvites.length} invited` : ""}`}>
+            {() => (<>
+            <form onSubmit={adminInvite} className="card" style={{ padding: 14, marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <input
+                type="email"
+                required
+                placeholder="Invite someone by email"
+                value={adminInviteInput}
+                onChange={e => setAdminInviteInput(e.target.value)}
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <button type="submit" className="btn btn-gold" disabled={adminBusy}>Send Invite</button>
+            </form>
+            <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
+              {adminList.map(a => (
+                <div key={a.user_id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem" }}>
+                  <span>{a.is_owner ? "👑" : "🛡"} {a.email}{a.is_owner && <span className="badge" style={{ marginLeft: 6 }}>Owner</span>}</span>
+                  {/* Only the owner can remove admins (enforced in the database, migration 043). */}
+                  {amOwner && !a.is_owner && (
+                    <button className="btn btn-outline btn-sm" onClick={() => adminRemoveAdmin(a)}>Remove</button>
+                  )}
+                </div>
+              ))}
+              {!amOwner && (
+                <div style={{ fontSize: "0.875rem", color: "#64748b", padding: "4px 2px" }}>Only the owner can remove admins.</div>
+              )}
+              {adminInvites.map(i => (
+                <div key={i.email} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem", color: "#475569" }}>
+                  <span>⏳ {i.email} (pending — becomes admin on next sign-in)</span>
+                  <button className="btn btn-outline btn-sm" onClick={() => adminRevokeInvite(i.email)}>Revoke</button>
+                </div>
+              ))}
+            </div>
+            </>)}
+            </AdminSection>
+            )}
+          </section>
+        )}
+
+        {tab === "admin" && isAdmin && adminView === "main" && (
           <section aria-labelledby="admin-heading">
             <h1 id="admin-heading" style={{ fontSize: "1.875rem", fontFamily: "'Inter', 'DM Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.01em", color: "#1f2430", marginBottom: 4 }}>ADMIN</h1>
-            <p style={{ color: "#334155", marginBottom: 20, fontSize: "1rem" }}>Verify contractor documents and manage the admin team.</p>
+            <p style={{ color: "#334155", marginBottom: 20, fontSize: "1rem" }}>Verify contractors and manage users, jobs and support.</p>
 
             <AdminSection id="pending" title="Pending Verification" summary={`${contractors.filter(c => hasCredentialsOnFile(c) && !c.verified && !c.denied_at).length} waiting`} defaultOpen>
             {() => contractors.filter(c => hasCredentialsOnFile(c) && !c.verified && !c.denied_at).length === 0 ? (
@@ -3633,7 +3841,7 @@ function avatarInitials(name) {
                     <input
                       id="admin-user-search"
                       type="search"
-                      placeholder="Search by name or email"
+                      placeholder="Search by email or name"
                       value={adminUserSearch}
                       onChange={e => setAdminUserSearch(e.target.value)}
                       style={{ flex: 1, minWidth: 200 }}
@@ -3675,6 +3883,13 @@ function avatarInitials(name) {
                               {" · "}last sign-in {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleDateString() : "never"}
                               </span>
                               <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                <button
+                                  className={adminUserOpen === u.id ? "btn btn-gold btn-sm" : "btn btn-outline btn-sm"}
+                                  onClick={() => setAdminUserOpen(adminUserOpen === u.id ? null : u.id)}
+                                  aria-expanded={adminUserOpen === u.id}
+                                >
+                                  {adminUserOpen === u.id ? "Hide account" : "View account"}
+                                </button>
                                 {!u.is_admin && (
                                   <button className="btn btn-outline btn-sm" onClick={() => openAdminChat(u.id)}>Message</button>
                                 )}
@@ -3685,6 +3900,7 @@ function avatarInitials(name) {
                                 )}
                               </span>
                             </div>
+                            {adminUserOpen === u.id && renderAdminAccount(u, pro)}
                           </div>
                         );
                       })}
@@ -3846,59 +4062,6 @@ function avatarInitials(name) {
             )}
             </AdminSection>
 
-            <AdminSection
-              id="services"
-              title="Services & Categories"
-              summary={`${catalog.list.filter(s => s.is_active).length} active · ${catalog.list.filter(s => !s.is_active).length} inactive`}
-              counts={{ active: catalog.list.filter(s => s.is_active).length, inactive: catalog.list.filter(s => !s.is_active).length }}
-              hint="Inactive services are hidden from new profiles and jobs."
-            >
-            {filter => (
-            <AdminServices
-              statusFilter={filter}
-              catalog={catalog}
-              rules={catalogRaw.rules}
-              contractors={contractors}
-              jobs={jobs}
-              adminList={adminList}
-              user={user}
-              notify={notify}
-              reload={loadCatalog}
-            />
-            )}
-            </AdminSection>
-
-            <AdminSection id="team" title="Admin Team" summary={`${adminList.length} admin${adminList.length === 1 ? "" : "s"}${adminInvites.length ? ` · ${adminInvites.length} invited` : ""}`}>
-            {() => (<>
-            <form onSubmit={adminInvite} className="card" style={{ padding: 14, marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
-              <input
-                type="email"
-                required
-                placeholder="Invite someone by email"
-                value={adminInviteInput}
-                onChange={e => setAdminInviteInput(e.target.value)}
-                style={{ flex: 1, minWidth: 220 }}
-              />
-              <button type="submit" className="btn btn-gold" disabled={adminBusy}>Send Invite</button>
-            </form>
-            <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
-              {adminList.map(a => (
-                <div key={a.user_id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem" }}>
-                  <span>🛡 {a.email}</span>
-                  {a.user_id !== user.id && (
-                    <button className="btn btn-outline btn-sm" onClick={() => adminRemoveAdmin(a)}>Remove</button>
-                  )}
-                </div>
-              ))}
-              {adminInvites.map(i => (
-                <div key={i.email} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#f8fafc", borderRadius: 8, fontSize: "0.9375rem", color: "#475569" }}>
-                  <span>⏳ {i.email} (pending — becomes admin on next sign-in)</span>
-                  <button className="btn btn-outline btn-sm" onClick={() => adminRevokeInvite(i.email)}>Revoke</button>
-                </div>
-              ))}
-            </div>
-            </>)}
-            </AdminSection>
           </section>
         )}
 
