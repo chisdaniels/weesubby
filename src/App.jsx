@@ -1377,12 +1377,20 @@ export default function App() {
             ? <span className="badge avail" style={{ marginLeft: 4 }}>closed</span>
             : t.replied_at
               ? <span className="badge" style={{ marginLeft: 4 }}>answered</span>
-              : <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>NEW</span>}
+              : <span className="badge" style={{ marginLeft: 4, background: "#ffedd5", color: "#9a3412" }}>{replies.some(r => r.from_customer) ? "NEW REPLY" : "NEW"}</span>}
         </div>
         {showEmail && <div style={{ color: "#0f172a", overflowWrap: "anywhere" }}>From: <strong>{t.email}</strong>{t.user_id ? "" : " (no account)"}</div>}
         <div style={{ color: "#475569", whiteSpace: "pre-wrap", marginTop: 2 }}>{t.body}</div>
         <div style={{ color: "#64748b" }}>{new Date(t.created_at).toLocaleString()}</div>
-        {replies.map(r => (
+        {replies.map(r => r.from_customer ? (
+          // The person's emailed answer (support-inbound-email, migration 046).
+          <div key={r.id} style={{ marginTop: 8, padding: "6px 10px", borderLeft: "3px solid #64748b", background: "#f1f5f9", borderRadius: 6 }}>
+            <div style={{ fontSize: "0.8125rem", color: "#334155", fontWeight: 600 }}>
+              {r.from_email || t.email} replied · {new Date(r.created_at).toLocaleString()}
+            </div>
+            <div style={{ color: "#0f172a", whiteSpace: "pre-wrap" }}>{r.body}</div>
+          </div>
+        ) : (
           <div key={r.id} style={{ marginTop: 8, padding: "6px 10px", borderLeft: "3px solid #db6b33", background: "#fdf1e9", borderRadius: 6 }}>
             <div style={{ fontSize: "0.8125rem", color: "#7a3410", fontWeight: 600 }}>
               Reply from {r.admin_email || "WeeSubby"} · {new Date(r.created_at).toLocaleString()}

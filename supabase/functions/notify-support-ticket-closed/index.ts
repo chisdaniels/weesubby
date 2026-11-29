@@ -63,7 +63,10 @@ Deno.serve(async (req) => {
     const appUrl = Deno.env.get("APP_URL") || "";
     if (!apiKey || !from) return json({ error: "secrets missing" }, 500);
 
-    const subject = `WeeSubby — your support ticket is resolved`;
+    // Answering this email reopens the ticket in WeeSubby when INBOUND_EMAIL_DOMAIN is set.
+    const inboundDomain = (Deno.env.get("INBOUND_EMAIL_DOMAIN") || "").trim().replace(/^@/, "");
+    const replyTo = inboundDomain ? `WeeSubby Support <ticket-${ticket.id}@${inboundDomain}>` : SUPPORT_EMAIL;
+    const subject = `WeeSubby — your support ticket is resolved [Ticket #${ticket.id}]`;
 
     const html = `
 <!doctype html>
@@ -111,7 +114,7 @@ Deno.serve(async (req) => {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [ticket.email], subject, html, text, reply_to: SUPPORT_EMAIL }),
+      body: JSON.stringify({ from, to: [ticket.email], subject, html, text, reply_to: replyTo }),
     });
     const body = await res.text();
     console.log("send status:", res.status, body);
