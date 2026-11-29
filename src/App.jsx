@@ -281,8 +281,6 @@ export default function App() {
   // (message_reads) so it survives signing out and carries across devices; this
   // device keeps a copy so the counts are right before the account loads.
   const [lastSeenThreads, setLastSeenThreads] = useState({});
-  const [reviewInput, setReviewInput] = useState({ stars: 5, text: "" });
-  const [reviewTarget, setReviewTarget] = useState(null); // { contractorId, jobId } | null
   const [myReviewedJobIds, setMyReviewedJobIds] = useState(new Set());
   const [modal, setModal] = useState(null);
   const [jobs, setJobs] = useState([]);
@@ -1064,46 +1062,19 @@ export default function App() {
     setTab("messages");
   }
 
-  function reviewableJobFor(contractorId) {
-    // The most recent job the current user posted that this contractor accepted
-    // and that the user has not yet reviewed.
-    if (!user || !isCustomer) return null;
-    const contractor = contractors.find(c => c.id === contractorId);
-    if (!contractor?.user_id) return null;
-    return (
-      myJobs.find(j => j.accepted_by === contractor.user_id && !myReviewedJobIds.has(j.id))
-      ?? null
-    );
-  }
-
-  async function submitReview() {
-    if (!reviewTarget || !user) return;
-    if (!reviewInput.text.trim()) return;
-    const { contractorId, jobId } = reviewTarget;
-    const job = myJobs.find(j => j.id === jobId);
-    const author = job?.homeowner_name?.trim() || user.email;
-    const payload = {
-      contractor_id: contractorId,
-      job_id: jobId,
-      user_id: user.id,
-      author,
-      stars: reviewInput.stars,
-      text: reviewInput.text.trim(),
-    };
-    const { error } = await supabase.from("reviews").insert(payload);
-    if (error) {
-      notify("Failed to submit review: " + error.message);
-      return;
-    }
+  // Admin only: remove a review (e.g. false or abusive). The database recalculates
+  // the contractor's rating and review count afterwards.
+  async function adminDeleteReview(review) {
+    if (!isAdmin) return;
+    if (!confirm(`Delete this ${review.stars}-star review by ${review.author}?\n\n"${review.text}"\n\nIt will be removed from the contractor's profile and their rating recalculated. This can't be undone.`)) return;
+    const { error } = await supabase.from("reviews").delete().eq("id", review.id);
+    if (error) { notify("Couldn't delete review: " + error.message); return; }
     setReviews(prev => ({
       ...prev,
-      [contractorId]: [...(prev[contractorId] || []), payload],
+      [review.contractor_id]: (prev[review.contractor_id] || []).filter(r => r.id !== review.id),
     }));
-    setMyReviewedJobIds(prev => new Set(prev).add(jobId));
-    setReviewInput({ stars: 5, text: "" });
-    setReviewTarget(null);
     await loadContractors();
-    notify("Review submitted!");
+    notify("Review deleted.");
   }
 
   async function postJob() {
@@ -3948,63 +3919,7 @@ function avatarInitials(name) {
                       <Stars rating={c.rating} />
                       <span style={{ color: "#b04a17", fontWeight: 700 }}>{c.rating}</span>
                     </div>
-                    {(() => {
-                      const job = reviewableJobFor(c.id);
-                      const open = reviewTarget?.contractorId === c.id;
-                      if (!job && !open) return null;
-                      return (
-                        <button
-                          className="btn btn-outline btn-sm"
-                          onClick={() => {
-                            if (open) { setReviewTarget(null); return; }
-                            setReviewTarget({ contractorId: c.id, jobId: job.id });
-                            setReviewInput({ stars: 5, text: "" });
-                          }}
-                          aria-expanded={open}
-                          aria-controls={`review-form-${c.id}`}
-                        >
-                          {open ? "Cancel" : "+ Review"}
-                        </button>
-                      );
-                    })()}
                   </div>
-
-                  {reviewTarget?.contractorId === c.id && (
-                    <form
-                      id={`review-form-${c.id}`}
-                      style={{ background: "#f8fafc", borderRadius: 12, padding: 16, marginBottom: 14 }}
-                      onSubmit={e => { e.preventDefault(); submitReview(); }}
-                    >
-                      <fieldset style={{ border: "none", padding: 0, margin: "0 0 10px 0" }}>
-                        <legend style={{ fontSize: "0.9375rem", color: "#334155", marginBottom: 6, display: "block" }}>Your Rating</legend>
-                        <div style={{ display: "flex", gap: 4 }}>
-                          {[1, 2, 3, 4, 5].map(s => (
-                            <button
-                              key={s}
-                              type="button"
-                              className="star-btn"
-                              onClick={() => setReviewInput(r => ({ ...r, stars: s }))}
-                              aria-label={`${s} star${s !== 1 ? "s" : ""}`}
-                              aria-pressed={s <= reviewInput.stars}
-                              style={{ color: s <= reviewInput.stars ? "#b04a17" : "#334155" }}
-                            >
-                              ★
-                            </button>
-                          ))}
-                        </div>
-                      </fieldset>
-                      <label htmlFor={`review-text-${c.id}`} className="sr-only">Write your review</label>
-                      <textarea
-                        id={`review-text-${c.id}`}
-                        rows={3}
-                        placeholder="Share your experience..."
-                        value={reviewInput.text}
-                        onChange={e => setReviewInput(r => ({ ...r, text: e.target.value }))}
-                        style={{ marginBottom: 10 }}
-                      />
-                      <button type="submit" className="btn btn-gold btn-sm">Submit Review</button>
-                    </form>
-                  )}
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 10 }} role="list" aria-label={`Reviews for ${c.name}`}>
                     {(reviews[c.id] || []).map((r, i) => (
@@ -4021,7 +3936,7 @@ function avatarInitials(name) {
                       </div>
                     ))}
                     {!(reviews[c.id] || []).length && (
-                      <div style={{ color: "#64748b", fontSize: "0.9375rem" }}>No reviews yet. Be the first!</div>
+                      <div style={{ color: "#64748b", fontSize: "0.9375rem" }}>No reviews yet.</div>
                     )}
                   </div>
                 </div>
@@ -4147,6 +4062,11 @@ function avatarInitials(name) {
                         </span>
                       </div>
                       <p style={{ color: "#475569", fontSize: "0.9375rem", lineHeight: 1.5 }}>{r.text}</p>
+                      {isAdmin && (
+                        <button className="btn btn-outline btn-sm" style={{ marginTop: 8, color: "#b91c1c" }} onClick={() => adminDeleteReview(r)}>
+                          Delete review (admin)
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -4160,24 +4080,6 @@ function avatarInitials(name) {
               >
                 Send Message
               </button>
-              {(() => {
-                const job = reviewableJobFor(modal.id);
-                if (!job) return null;
-                return (
-                  <button
-                    className="btn btn-outline"
-                    style={{ flex: 1 }}
-                    onClick={() => {
-                      setReviewTarget({ contractorId: modal.id, jobId: job.id });
-                      setReviewInput({ stars: 5, text: "" });
-                      setTab("reviews");
-                      setModal(null);
-                    }}
-                  >
-                    Leave Review
-                  </button>
-                );
-              })()}
             </div>
           </div>
         </div>
