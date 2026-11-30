@@ -4,6 +4,10 @@ import { SITE_URL, DEFAULT_TITLE, DEFAULT_DESCRIPTION, ROUTE_META, TRADE_PAGES }
 import { ServiceFilter, ServicePicker, ServiceSelect, serviceFilterMatches } from "./ServicePicker";
 import { AdminSection } from "./AdminSection";
 import { isNativeApp } from "./platform";
+
+// Link to a page of the website. In the iPhone app this is the full weesubby.com
+// address, which the app opens in Safari (the app itself only has the main screens).
+const sitePage = path => (isNativeApp ? `${SITE_URL}${path}` : path);
 import { enableNativePush, nativePushPermission, onNativePushTap, removeNativePushToken } from "./nativePush";
 import { APPLE_MANAGE_SUBSCRIPTIONS_URL, buyApplePro, loadAppleProOffer, purchasesErrorText, restoreApplePurchases, syncPurchasesUser } from "./nativePurchases";
 import AdminServices from "./AdminServices";
@@ -3452,8 +3456,8 @@ function avatarInitials(name) {
                           when you confirm. It renews automatically at the same price unless you turn off auto-renew at least
                           24 hours before the end of the current period; your account is charged for renewal within 24 hours
                           before then. Manage or cancel any time in your iPhone's Settings → Apple ID → Subscriptions.{" "}
-                          <a href="/terms" target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Terms of Use</a> ·{" "}
-                          <a href="/privacy" target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Privacy Policy</a>
+                          <a href={sitePage("/terms")} target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Terms of Use</a> ·{" "}
+                          <a href={sitePage("/privacy")} target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Privacy Policy</a>
                         </p>
                       </div>
                     ) : p.key === "pro" && user && !myContractor ? (
@@ -4003,7 +4007,19 @@ function avatarInitials(name) {
           <div style={{ fontWeight: 700, color: "#1f2430", marginBottom: 8 }}>Hire a verified local pro</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px" }}>
             {TRADE_PAGES.map(t => (
-              <a key={t.slug} href={`/hire/${t.slug}`} style={{ color: "#64748b" }}>
+              <a
+                key={t.slug}
+                href={`/hire/${t.slug}`}
+                style={{ color: "#64748b" }}
+                onClick={isNativeApp ? e => {
+                  // In the app: show matching pros in Find a Pro instead of a web page.
+                  e.preventDefault();
+                  setServiceFilter("");
+                  setSearch(t.trade);
+                  setTab("search");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                } : undefined}
+              >
                 {t.plural.charAt(0).toUpperCase() + t.plural.slice(1)}
               </a>
             ))}
@@ -4011,8 +4027,8 @@ function avatarInitials(name) {
         </nav>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", marginTop: 16 }}>
           <span>© {new Date().getFullYear()} WeeSubby</span>
-          <a href="/privacy" style={{ color: "#64748b" }}>Privacy Policy</a>
-          <a href="/terms" style={{ color: "#64748b" }}>Terms of Service</a>
+          <a href={sitePage("/privacy")} style={{ color: "#64748b" }}>Privacy Policy</a>
+          <a href={sitePage("/terms")} style={{ color: "#64748b" }}>Terms of Service</a>
         </div>
       </footer>
 
@@ -4547,8 +4563,8 @@ function avatarInitials(name) {
               {authMode === "signup" && (
                 <p style={{ margin: 0, fontSize: "0.875rem", color: "#64748b", textAlign: "center", lineHeight: 1.5 }}>
                   By creating an account, you agree to our{" "}
-                  <a href="/terms" target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Terms of Service</a> and{" "}
-                  <a href="/privacy" target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Privacy Policy</a>.
+                  <a href={sitePage("/terms")} target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Terms of Service</a> and{" "}
+                  <a href={sitePage("/privacy")} target="_blank" rel="noopener" style={{ color: "#b04a17" }}>Privacy Policy</a>.
                 </p>
               )}
               {authMode !== "reset" && (
