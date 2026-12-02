@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "./lib/supabase";
+import { isNativeApp } from "./platform";
 import { CREDENTIAL_STATUS_LABEL, contractorCredentials, verifiedCredentialLabels } from "./services";
 
 export const VERIFIED_PRO_MEANING =
@@ -23,6 +24,14 @@ export function DocLink({ path, children = "View document" }) {
   async function open(e) {
     e.preventDefault();
     setFailed(false);
+    if (isNativeApp) {
+      // iPhone app: opening an empty window first just switches to Safari on
+      // whatever page it last showed. Get the link, then open it in Safari.
+      const { data, error } = await supabase.storage.from("credentials").createSignedUrl(path, 300);
+      if (error || !data?.signedUrl) { setFailed(true); return; }
+      window.open(data.signedUrl, "_blank");
+      return;
+    }
     // Open synchronously so popup blockers treat it as a user action.
     const win = window.open("", "_blank");
     const { data, error } = await supabase.storage.from("credentials").createSignedUrl(path, 300);
